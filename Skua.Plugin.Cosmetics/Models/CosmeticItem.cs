@@ -41,9 +41,9 @@ public class CosmeticItem : IEquatable<CosmeticItem>
             if (_category.HasValue)
                 return _category.Value;
 
-            if (Enum.TryParse<ItemCategory>(CategoryString, true, out var cat))
-                _category = cat;
-            else if (ItemGroup == "Weapon")
+            if (Enum.TryParse<ItemCategory>(CategoryString ?? string.Empty, true, out ItemCategory category))
+                _category = category;
+            else if (string.Equals(ItemGroup, "Weapon", StringComparison.OrdinalIgnoreCase))
                 _category = ItemCategory.Sword;
             else
                 _category = ItemCategory.Unknown;
@@ -60,9 +60,11 @@ public class CosmeticItem : IEquatable<CosmeticItem>
             if (_displayCategory != null)
                 return _displayCategory;
 
-            if (ItemGroup != "Weapon")
+            if (!string.Equals(ItemGroup, "Weapon", StringComparison.OrdinalIgnoreCase))
             {
-                _displayCategory = Category == ItemCategory.Misc ? "Ground Rune" : (string.IsNullOrWhiteSpace(CategoryString) ? ItemGroup : CategoryString);
+                _displayCategory = Category == ItemCategory.Misc
+                    ? "Ground Rune"
+                    : string.IsNullOrWhiteSpace(CategoryString) ? ItemGroup ?? string.Empty : CategoryString;
             }
             else
             {
@@ -103,12 +105,12 @@ public class CosmeticItem : IEquatable<CosmeticItem>
     {
         if (other is null) return false;
         if (ReferenceEquals(this, other)) return true;
-        return ID == other.ID && string.Equals(Path, other.Path, StringComparison.OrdinalIgnoreCase);
+        return ID == other.ID && string.Equals(Path ?? string.Empty, other.Path ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
     public override bool Equals(object? obj) => Equals(obj as CosmeticItem);
 
-    public override int GetHashCode() => (ID * 397) ^ (Path != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(Path) : 0);
+    public override int GetHashCode() => HashCode.Combine(ID, StringComparer.OrdinalIgnoreCase.GetHashCode(Path ?? string.Empty));
 
     public override string ToString() => $"{Name} [{ID}] ({DisplayCategory})";
 }
