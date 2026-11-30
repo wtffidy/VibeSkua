@@ -217,17 +217,17 @@ public class CosmeticsService : IDisposable
 
             if (File.Exists(_catalogFile))
             {
-                progress?.Report("Streaming local catalog...");
+                progress?.Report("Loading local catalog...");
 
                 await Task.Run(() =>
                 {
-                    using var stream = File.OpenRead(_catalogFile);
-                    using var reader = new StreamReader(stream);
-                    using var jsonReader = new JsonTextReader(reader);
-                    var serializer = JsonSerializer.CreateDefault();
-                    var items = serializer.Deserialize<List<CosmeticItem>>(jsonReader);
+                    using FileStream stream = File.OpenRead(_catalogFile);
+                    using StreamReader reader = new(stream);
+                    using JsonTextReader jsonReader = new(reader);
+                    JsonSerializer serializer = JsonSerializer.CreateDefault();
+                    List<CosmeticItem>? items = serializer.Deserialize<List<CosmeticItem>>(jsonReader);
 
-                    if (items != null && items.Count > 0)
+                    if (items is { Count: > 0 })
                     {
                         ApplyFavorites(items);
                         AllItems = items.OrderByDescending(x => x.ID).ToList();
@@ -236,12 +236,13 @@ public class CosmeticsService : IDisposable
                     }
                 });
 
-                CatalogUpdated?.Invoke();
+                if (IsCatalogLoaded)
+                    CatalogUpdated?.Invoke();
             }
-            else
-            {
+
+            // A missing, empty, or unusable cache must not leave the plugin with a blank catalog.
+            if (!IsCatalogLoaded && !_disposed)
                 await CheckAndUpdateCatalogAsync(progress);
-            }
         }
         catch (Exception ex)
         {
@@ -255,13 +256,15 @@ public class CosmeticsService : IDisposable
 
     private void RebuildCategoryIndices()
     {
-        ArmorItems = AllItems.Where(x => x.Category == ItemCategory.Armor || x.Category == ItemCategory.Class || x.ItemGroup == "co" || x.ItemGroup == "ar").ToList();
-        WeaponItems = AllItems.Where(x => x.ItemGroup == "Weapon").ToList();
-        HelmItems = AllItems.Where(x => x.Category == ItemCategory.Helm || x.ItemGroup == "he").ToList();
-        CapeItems = AllItems.Where(x => x.Category == ItemCategory.Cape || x.ItemGroup == "ba").ToList();
-        PetItems = AllItems.Where(x => x.Category == ItemCategory.Pet || x.ItemGroup == "pe").ToList();
-        RuneItems = AllItems.Where(x => x.Category == ItemCategory.Misc || x.ItemGroup == "mi").ToList();
+        ArmorItems = AllItems.Where(x => x.Category == ItemCategory.Armor || x.Category == ItemCategory.Class || IsItemGroup(x, "co") || IsItemGroup(x, "ar")).ToList();
+        WeaponItems = AllItems.Where(x => IsItemGroup(x, "Weapon")).ToList();
+        HelmItems = AllItems.Where(x => x.Category == ItemCategory.Helm || IsItemGroup(x, "he")).ToList();
+        CapeItems = AllItems.Where(x => x.Category == ItemCategory.Cape || IsItemGroup(x, "ba")).ToList();
+        PetItems = AllItems.Where(x => x.Category == ItemCategory.Pet || IsItemGroup(x, "pe")).ToList();
+        RuneItems = AllItems.Where(x => x.Category == ItemCategory.Misc || IsItemGroup(x, "mi")).ToList();
     }
+
+    private static bool IsItemGroup(CosmeticItem item, string group) => string.Equals(item.ItemGroup, group, StringComparison.OrdinalIgnoreCase);
 
     public static string GetItemKey(int id, string? path) => $"{id}_{path?.Trim().ToLowerInvariant()}";
 
