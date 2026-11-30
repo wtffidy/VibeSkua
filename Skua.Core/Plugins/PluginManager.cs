@@ -6,6 +6,7 @@ using Skua.Core.Models;
 using Skua.Core.Utils;
 using System.Diagnostics;
 using System.Reflection;
+using System.Security.Cryptography;
 
 namespace Skua.Core.Plugins;
 
@@ -17,33 +18,143 @@ public class PluginManager : IPluginManager
 
     public List<IPluginContainer> Containers => _plugins.Values.ToList();
 
-    public void Initialize()
+    /// <summary>
+    /// Gets the effective plugin paths, preferring bundled plugins over user-installed plugins with the same file name.
+    /// </summary>
+    /// <returns>The ordered plugin assembly paths.</returns>
+    public List<string> GetPluginPaths()
     {
-        Directory.CreateDirectory(Path.Combine(ClientFileSources.SkuaPluginsDIR, "options"));
+        List<string> pluginPaths = new();
+        HashSet<string> seenFileNames = new(StringComparer.OrdinalIgnoreCase);
 
-        string localPluginsDir = Path.Combine(AppContext.BaseDirectory, "plugins");
-        if (Directory.Exists(localPluginsDir))
+        AddPluginFiles(Path.Combine(AppContext.BaseDirectory, "plugins"), pluginPaths, seenFileNames);
+        AddPluginFiles(ClientFileSources.SkuaPluginsDIR, pluginPaths, seenFileNames);
+
+        return pluginPaths;
+    }
+
+    /// <summary>
+    /// Installs a plugin DLL into the per-user plugin directory without replacing an existing or bundled assembly.
+    /// </summary>
+    /// <param name="path">The source DLL path.</param>
+    /// <param name="installedPath">The effective installed assembly path when installation succeeds.</param>
+    /// <returns>An exception when installation fails; otherwise, null.</returns>
+    public Exception? Install(string path, out string? installedPath)
+    {
+        installedPath = null;
+
+        if (string.IsNullOrWhiteSpace(path))
+            return new ArgumentException("A plugin DLL path is required.", nameof(path));
+
+        if (!File.Exists(path))
+            return new FileNotFoundException("The selected plugin DLL could not be found.", path);
+
+        if (!string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase))
+            return new ArgumentException("Only DLL files can be installed as plugins.", nameof(path));
+
+        try
         {
-            foreach (string file in Directory.GetFiles(localPluginsDir, "*.dll"))
+            _ = AssemblyName.GetAssemblyName(path);
+
+            string sourcePath = Path.GetFullPath(path);
+            string fileName = Path.GetFileName(sourcePath);
+            string bundledPath = Path.Combine(AppContext.BaseDirectory, "plugins", fileName);
+
+            if (File.Exists(bundledPath))
             {
-                string dest = Path.Combine(ClientFileSources.SkuaPluginsDIR, Path.GetFileName(file));
+                if (FilesMatch(sourcePath, bundledPath))
+                {
+                    installedPath = bundledPath;
+                    return null;
+                }
+
+                return new IOException($"'{fileName}' is bundled with VibeSkua. The bundled version takes precedence and cannot be replaced by a user-installed plugin.");
+            }
+
+            string pluginDirectory = ClientFileSources.SkuaPluginsDIR;
+            string destinationPath = Path.Combine(pluginDirectory, fileName);
+            Directory.CreateDirectory(pluginDirectory);
+
+            if (File.Exists(destinationPath))
+            {
+                if (FilesMatch(sourcePath, destinationPath))
+                {
+                    installedPath = destinationPath;
+                    return null;
+                }
+
+                return new IOException($"A different version of '{fileName}' is already installed. Close VibeSkua before replacing it, then restart the client.");
+            }
+
+            string temporaryPath = Path.Combine(pluginDirectory, $".{Guid.NewGuid():N}.tmp");
+            try
+            {
+                File.Copy(sourcePath, temporaryPath);
+                File.Move(temporaryPath, destinationPath);
+            }
+            finally
+            {
                 try
                 {
-                    if (!File.Exists(dest) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(dest))
-                        File.Copy(file, dest, true);
+                    if (File.Exists(temporaryPath))
+                        File.Delete(temporaryPath);
                 }
-                catch { }
+                catch
+                {
+                    // A failed temporary-file cleanup must not hide the installation result.
+                }
+            }
+
+            installedPath = destinationPath;
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e;
+        }
+    }
+
+    private static void AddPluginFiles(string directory, List<string> pluginPaths, HashSet<string> seenFileNames)
+    {
+        if (!Directory.Exists(directory))
+            return;
+
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(directory, "*.dll", SearchOption.TopDirectoryOnly)
+                         .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase))
+            {
+                if (seenFileNames.Add(Path.GetFileName(file)))
+                    pluginPaths.Add(file);
             }
         }
+        catch (Exception e)
+        {
+            Trace.WriteLine($"Could not enumerate plugins in '{directory}': {e.Message}");
+        }
+    }
 
-        Directory.GetFiles(ClientFileSources.SkuaPluginsDIR)
-            .Where(f => f.EndsWith(".dll"))
-            .ForEach(f =>
-            {
-                Exception? e = Load(f);
-                if (e is not null)
-                    Trace.WriteLine($"Error while loading plugin '{f}': {e.Message}");
-            });
+    private static bool FilesMatch(string firstPath, string secondPath)
+    {
+        using FileStream firstStream = File.OpenRead(firstPath);
+        using FileStream secondStream = File.OpenRead(secondPath);
+
+        byte[] firstHash = SHA256.HashData(firstStream);
+        byte[] secondHash = SHA256.HashData(secondStream);
+        return CryptographicOperations.FixedTimeEquals(firstHash, secondHash);
+    }
+
+    public void Initialize()
+    {
+        Directory.CreateDirectory(ClientFileSources.SkuaPluginsDIR);
+        Directory.CreateDirectory(Path.Combine(ClientFileSources.SkuaPluginsDIR, "options"));
+
+        foreach (string file in GetPluginPaths())
+        {
+            Exception? error = Load(file);
+            if (error is not null)
+                Trace.WriteLine($"Error while loading plugin '{file}': {error.Message}");
+        }
     }
 
     public Exception? Load(string path)
@@ -53,6 +164,13 @@ public class PluginManager : IPluginManager
         try
         {
             Assembly asm = Assembly.LoadFrom(path);
+            string? assemblyName = asm.GetName().Name;
+            if (!string.IsNullOrWhiteSpace(assemblyName) &&
+                _plugins.Keys.Any(existing => string.Equals(existing.GetType().Assembly.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase)))
+            {
+                return new InvalidOperationException($"Plugin assembly '{assemblyName}' is already loaded.");
+            }
+
             TypeInfo? type = asm.DefinedTypes.FirstOrDefault(t => typeof(ISkuaPlugin).IsAssignableFrom(t));
             if (type is null)
                 return new Exception("Plugin class not found.");
