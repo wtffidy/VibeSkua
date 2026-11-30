@@ -34,12 +34,14 @@ public partial class CosmeticsWindow : Window
     private string _activeCategory = "All";
     private string _activeWeaponSubcategory = "All Weapons";
     private CancellationTokenSource? _searchDebounceCts;
+    private bool _isInitializing = true;
 
     public CosmeticsWindow()
     {
         InitializeComponent();
         _bot = null!;
         _service = null!;
+        _isInitializing = false;
     }
 
     public CosmeticsWindow(IScriptInterface bot, CosmeticsService service)
@@ -48,6 +50,7 @@ public partial class CosmeticsWindow : Window
         _service = service;
 
         InitializeComponent();
+        _isInitializing = false;
 
         _service.CatalogUpdated += OnServiceCatalogUpdated;
         _service.FavoritesUpdated += OnServiceFavoritesUpdated;
@@ -205,7 +208,10 @@ public partial class CosmeticsWindow : Window
 
     private void FilterCatalog()
     {
-        if (_service == null || !_service.IsCatalogLoaded) return;
+        // Avalonia 12 can raise SelectionChanged while InitializeComponent is still
+        // creating controls. Do not touch generated control fields until it completes.
+        if (_isInitializing || _service == null || !_service.IsCatalogLoaded)
+            return;
 
         string query = SearchBox?.Text?.Trim() ?? "";
         bool hasQuery = !string.IsNullOrEmpty(query);
@@ -323,7 +329,8 @@ public partial class CosmeticsWindow : Window
 
     private void SortCombo_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        FilterCatalog();
+        if (!_isInitializing)
+            FilterCatalog();
     }
 
     private async void SearchBox_TextChanged(object? sender, TextChangedEventArgs e)
