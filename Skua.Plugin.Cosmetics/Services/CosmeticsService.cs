@@ -44,6 +44,7 @@ public class CosmeticsService : IDisposable
 
     public bool IsCatalogLoaded { get; private set; }
     private readonly SemaphoreSlim _catalogLoadLock = new(1, 1);
+    private bool _disposed;
 
     /// <summary>
     /// Remembers the player's true character colors before any cosmetic/target overrides were applied.
@@ -205,14 +206,14 @@ public class CosmeticsService : IDisposable
         return GetCurrentColors();
     }
 
-    public async Task EnsureCatalogLoadedAsync(IProgress<string>? progress = null)
+    public async Task EnsureCatalogLoadedAsync(IProgress<string>? progress = null, CancellationToken cancellationToken = default)
     {
-        if (IsCatalogLoaded) return;
+        if (_disposed || IsCatalogLoaded) return;
 
-        await _catalogLoadLock.WaitAsync();
+        await _catalogLoadLock.WaitAsync(cancellationToken);
         try
         {
-            if (IsCatalogLoaded) return;
+            if (_disposed || IsCatalogLoaded) return;
 
             if (File.Exists(_catalogFile))
             {
@@ -266,9 +267,52 @@ public class CosmeticsService : IDisposable
 
     private void ApplyFavorites(List<CosmeticItem> items)
     {
-        foreach (var item in items)
+        FavoriteItems = new List<CosmeticItem>();
+
+        foreach (CosmeticItem item in items)
         {
             item.IsFavorite = _favoriteKeys.Contains(GetItemKey(item.ID, item.Path));
+            if (item.IsFavorite)
+                FavoriteItems.Add(item);
+        }
+    }
+
+    private static bool CatalogsEqual(IReadOnlyList<CosmeticItem> current, IReadOnlyList<CosmeticItem> incoming)
+    {
+        if (current.Count != incoming.Count)
+            return false;
+
+        for (int i = 0; i < current.Count; i++)
+        {
+            CosmeticItem left = current[i];
+            CosmeticItem right = incoming[i];
+
+            if (left.ID != right.ID ||
+                !string.Equals(left.Name, right.Name, StringComparison.Ordinal) ||
+                !string.Equals(left.Path, right.Path, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(left.Link, right.Link, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(left.ItemGroup, right.ItemGroup, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(left.CategoryString, right.CategoryString, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(left.Meta, right.Meta, StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static void WriteJsonAtomically<T>(string filePath, T value)
+    {
+        string temporaryPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
+
+        try
+        {
+            File.WriteAllText(temporaryPath, JsonConvert.SerializeObject(value, Formatting.Indented));
+            File.Move(temporaryPath, filePath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+                File.Delete(temporaryPath);
         }
     }
 
@@ -293,40 +337,36 @@ public class CosmeticsService : IDisposable
                 return (false, "Invalid catalog format.", 0);
             }
 
-            int currentCount = AllItems.Count;
-            int newCount = remoteList.Count;
+            List<CosmeticItem> orderedRemoteItems = remoteList.OrderByDescending(x => x.ID).ToList();
+            List<CosmeticItem> currentItems = AllItems;
+            int currentCount = currentItems.Count;
 
-            // Only update when remote actually has new items or local database is empty
-            if (newCount > currentCount || currentCount == 0)
+            if (!CatalogsEqual(currentItems, orderedRemoteItems))
             {
-                int diff = Math.Max(0, newCount - currentCount);
-                ApplyFavorites(remoteList);
-                AllItems = remoteList.OrderByDescending(x => x.ID).ToList();
+                HashSet<string> currentKeys = currentItems
+                    .Select(x => GetItemKey(x.ID, x.Path))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                int addedCount = orderedRemoteItems.Count(x => !currentKeys.Contains(GetItemKey(x.ID, x.Path)));
+
+                ApplyFavorites(orderedRemoteItems);
+                AllItems = orderedRemoteItems;
                 RebuildCategoryIndices();
                 IsCatalogLoaded = true;
 
-                await Task.Run(() =>
-                {
-                    using var fileStream = File.Create(_catalogFile);
-                    using var writer = new StreamWriter(fileStream);
-                    using var jsonWriter = new JsonTextWriter(writer);
-                    serializer.Serialize(jsonWriter, AllItems);
-                });
+                await Task.Run(() => WriteJsonAtomically(_catalogFile, AllItems));
 
                 string msg = currentCount == 0
                     ? $"Loaded {AllItems.Count:N0} cosmetics to local catalog."
-                    : $"Catalog updated! (+{diff:N0} new items, Total: {AllItems.Count:N0})";
+                    : $"Catalog refreshed ({AllItems.Count:N0} items, +{addedCount:N0} new).";
 
                 progress?.Report(msg);
                 CatalogUpdated?.Invoke();
-                return (true, msg, diff);
+                return (true, msg, addedCount);
             }
-            else
-            {
-                string msg = $"Catalog is up to date ({AllItems.Count:N0} items).";
-                progress?.Report(msg);
-                return (true, msg, 0);
-            }
+
+            string upToDateMessage = $"Catalog is up to date ({AllItems.Count:N0} items).";
+            progress?.Report(upToDateMessage);
+            return (true, upToDateMessage, 0);
         }
         catch (Exception ex)
         {
@@ -360,7 +400,7 @@ public class CosmeticsService : IDisposable
     {
         try
         {
-            File.WriteAllText(_favoritesFile, JsonConvert.SerializeObject(FavoriteItems, Formatting.Indented));
+            WriteJsonAtomically(_favoritesFile, FavoriteItems);
         }
         catch (Exception ex)
         {
@@ -389,7 +429,7 @@ public class CosmeticsService : IDisposable
     {
         try
         {
-            File.WriteAllText(_setsFile, JsonConvert.SerializeObject(SavedSets, Formatting.Indented));
+            WriteJsonAtomically(_setsFile, SavedSets);
         }
         catch (Exception ex)
         {
@@ -506,7 +546,7 @@ public class CosmeticsService : IDisposable
 
     public async Task ReapplyCurrentVisualSetAsync(CancellationToken cancellationToken = default)
     {
-        if (!_bot.Player.LoggedIn || !CurrentVisualSet.HasAnyItem) return;
+        if (!_bot.Player.LoggedIn || !CurrentVisualSet.HasAnyAppearance) return;
         _bot.Log("[Cosmetics] Auto-persisting cosmetic look across map/respawn...");
         await EquipSetAsync(CurrentVisualSet, cancellationToken);
     }
@@ -919,17 +959,35 @@ public class CosmeticsService : IDisposable
         try
         {
             if (baseColor.HasValue)
+            {
+                CurrentVisualSet.BaseColor = baseColor.Value;
                 _bot.Flash.SetGameObject("world.myAvatar.objData.intColorBase", baseColor.Value);
+            }
             if (trimColor.HasValue)
+            {
+                CurrentVisualSet.TrimColor = trimColor.Value;
                 _bot.Flash.SetGameObject("world.myAvatar.objData.intColorTrim", trimColor.Value);
+            }
             if (accColor.HasValue)
+            {
+                CurrentVisualSet.AccessoryColor = accColor.Value;
                 _bot.Flash.SetGameObject("world.myAvatar.objData.intColorAccessory", accColor.Value);
+            }
             if (eyeColor.HasValue)
+            {
+                CurrentVisualSet.EyeColor = eyeColor.Value;
                 _bot.Flash.SetGameObject("world.myAvatar.objData.intColorEye", eyeColor.Value);
+            }
             if (skinColor.HasValue)
+            {
+                CurrentVisualSet.SkinColor = skinColor.Value;
                 _bot.Flash.SetGameObject("world.myAvatar.objData.intColorSkin", skinColor.Value);
+            }
             if (hairColor.HasValue)
+            {
+                CurrentVisualSet.HairColor = hairColor.Value;
                 _bot.Flash.SetGameObject("world.myAvatar.objData.intColorHair", hairColor.Value);
+            }
 
             try
             {
@@ -1155,6 +1213,7 @@ public class CosmeticsService : IDisposable
 
     public void Dispose()
     {
-        _catalogLoadLock.Dispose();
+        // Do not dispose the semaphore while an in-flight load may still release it.
+        _disposed = true;
     }
 }
