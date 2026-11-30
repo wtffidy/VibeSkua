@@ -33,7 +33,7 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     private CancellationTokenSource? _timerCts;
     private Task? _monitorTask;
     private readonly ConcurrentDictionary<CancellationToken, byte> _checksInProgress = new();
-    private int _recoveryInProgress;
+    private readonly ConcurrentDictionary<CancellationToken, byte> _recoveriesInProgress = new();
     private long _lastProgressTimestamp;
     // "p:<uid>": how the server names this player as the actor in combat results. Refreshed every check, since a
     // relog gives a new uid; null while no script is watched.
@@ -331,7 +331,7 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     // the state-observation worker or the periodic monitor loop.
     private void QueueRecovery(int tier, long lastProgress, Action recovery, CancellationToken token)
     {
-        if (token.IsCancellationRequested || Interlocked.CompareExchange(ref _recoveryInProgress, 1, 0) != 0)
+        if (token.IsCancellationRequested || !_recoveriesInProgress.TryAdd(token, 0))
             return;
 
         _ = Task.Run(() =>
@@ -343,7 +343,7 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
             }
             finally
             {
-                Volatile.Write(ref _recoveryInProgress, 0);
+                _recoveriesInProgress.TryRemove(token, out _);
             }
         });
     }
