@@ -35,6 +35,7 @@ public partial class CosmeticsWindow : Window
     private string _activeWeaponSubcategory = "All Weapons";
     private CancellationTokenSource? _searchDebounceCts;
     private bool _isInitializing = true;
+    private bool _isClosed;
 
     public CosmeticsWindow()
     {
@@ -81,7 +82,11 @@ public partial class CosmeticsWindow : Window
 
             CatalogStatusText.Text = "Streaming local catalog...";
             IProgress<string> progress = new Progress<string>(message =>
-                Dispatcher.UIThread.Post(() => CatalogStatusText.Text = message));
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_isClosed && IsVisible)
+                        CatalogStatusText.Text = message;
+                }));
 
             await _service.EnsureCatalogLoadedAsync(progress);
 
@@ -102,6 +107,7 @@ public partial class CosmeticsWindow : Window
     }
     private void CosmeticsWindow_Closed(object? sender, EventArgs e)
     {
+        _isClosed = true;
         _searchDebounceCts?.Cancel();
         _searchDebounceCts?.Dispose();
         _searchDebounceCts = null;
@@ -122,6 +128,9 @@ public partial class CosmeticsWindow : Window
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (_isClosed || !IsVisible)
+                return;
+
             BtnCopyTarget.IsEnabled = true;
             QuickActionBarStatus.Text = message;
             if (success)
@@ -184,7 +193,7 @@ public partial class CosmeticsWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (!IsVisible)
+            if (_isClosed || !IsVisible)
                 return;
 
             CatalogStatusText.Text = $"{_service.AllItems.Count:N0} items (Local Machine)";
@@ -196,7 +205,7 @@ public partial class CosmeticsWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (!IsVisible)
+            if (_isClosed || !IsVisible)
                 return;
 
             if (_activeCategory == "Favorites")
@@ -210,7 +219,7 @@ public partial class CosmeticsWindow : Window
     {
         // Avalonia 12 can raise SelectionChanged while InitializeComponent is still
         // creating controls. Do not touch generated control fields until it completes.
-        if (_isInitializing || _service == null || !_service.IsCatalogLoaded)
+        if (_isInitializing || _isClosed || !IsVisible || _service == null || !_service.IsCatalogLoaded)
             return;
 
         string query = SearchBox?.Text?.Trim() ?? "";
@@ -282,6 +291,9 @@ public partial class CosmeticsWindow : Window
 
     private void UpdatePagination()
     {
+        if (_isInitializing || _isClosed || !IsVisible || ItemsListBox is null || PaginationInfoText is null)
+            return;
+
         int totalItems = _filteredItems.Count;
         _totalPages = Math.Max(1, (int)Math.Ceiling((double)totalItems / _pageSize));
         if (_currentPage > _totalPages)
@@ -532,11 +544,18 @@ public partial class CosmeticsWindow : Window
 
     private void OnServiceSetsUpdated()
     {
-        Dispatcher.UIThread.Post(RefreshSetsList);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_isClosed && IsVisible)
+                RefreshSetsList();
+        });
     }
 
     private void RefreshSetsList()
     {
+        if (_isClosed || SetsListBox is null)
+            return;
+
         if (SetsListBox.ItemsSource != _service.SavedSets)
             SetsListBox.ItemsSource = _service.SavedSets;
 
