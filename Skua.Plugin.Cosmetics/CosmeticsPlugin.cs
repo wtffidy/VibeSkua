@@ -56,15 +56,26 @@ public class CosmeticsPlugin : ISkuaPlugin
                 if (_provider is null || _service is null)
                     throw new InvalidOperationException("Cosmetics has not finished initializing.");
 
-                if (_window is null || !_window.IsVisible)
+                if (_window is { IsVisible: true })
                 {
-                    IScriptInterface bot = _provider.GetRequiredService<IScriptInterface>();
-                    _window = new CosmeticsWindow(bot, _service);
-                    _window.Closed += (_, _) => _window = null;
+                    _window.Activate();
+                    return;
                 }
 
-                _window.Show();
-                _window.Activate();
+                IScriptInterface bot = _provider.GetRequiredService<IScriptInterface>();
+                CosmeticsWindow window = new(bot, _service);
+                _window = window;
+
+                // Only clear the field if this exact window is still the active instance.
+                // This prevents a delayed Closed callback from clearing a newer window.
+                window.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(_window, window))
+                        _window = null;
+                };
+
+                window.Show();
+                window.Activate();
             }
             catch (Exception ex)
             {
