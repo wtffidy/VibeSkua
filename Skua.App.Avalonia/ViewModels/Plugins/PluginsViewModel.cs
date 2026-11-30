@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Skua.Core.Interfaces;
 using Skua.Core.Messaging;
+using Skua.Core.Models;
 using Skua.Core.Utils;
 using Skua.Shared.Avalonia.ViewModels;
 using System;
@@ -13,11 +14,12 @@ namespace Skua.App.Avalonia.ViewModels.Plugins;
 
 public partial class PluginsViewModel : BotControlViewModelBase
 {
-    public PluginsViewModel(IPluginManager pluginManager, IFileDialogService fileService)
+    public PluginsViewModel(IPluginManager pluginManager, IFileDialogService fileService, IDialogService dialogService)
         : base("Plugins")
     {
         PluginManager = pluginManager;
         _fileService = fileService;
+        _dialogService = dialogService;
     }
 
     protected override void OnActivated()
@@ -38,6 +40,7 @@ public partial class PluginsViewModel : BotControlViewModelBase
     }
 
     private readonly IFileDialogService _fileService;
+    private readonly IDialogService _dialogService;
     private readonly List<PluginItemViewModel> _allPlugins = [];
 
     [ObservableProperty]
@@ -58,12 +61,23 @@ public partial class PluginsViewModel : BotControlViewModelBase
     [RelayCommand]
     private void LoadPlugin()
     {
-        string? file = _fileService.OpenFile("DLL files |*.dll");
-
-        if (string.IsNullOrEmpty(file))
+        string? file = _fileService.OpenFile(ClientFileSources.SkuaPluginsDIR, "DLL files (*.dll)|*.dll");
+        if (string.IsNullOrWhiteSpace(file))
             return;
 
-        PluginManager.Load(file);
+        Exception? installError = PluginManager.Install(file, out string? installedPath);
+        if (installError is not null)
+        {
+            _dialogService.ShowMessageBox(installError.Message, "Plugin installation failed");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(installedPath))
+            return;
+
+        Exception? loadError = PluginManager.Load(installedPath);
+        if (loadError is not null)
+            _dialogService.ShowMessageBox(loadError.Message, "Plugin loading failed");
     }
 
     private void PluginUnLoaded(PluginsViewModel recipient, PluginUnloadedMessage message)
