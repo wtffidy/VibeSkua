@@ -7,6 +7,7 @@ on:
       - feature/advanced-stats-metrics
       - feature/client-intelligence-suite
       - feature/avalonia-12-modernization
+      - fix/cosmetics-modernization
   pull_request:
     branches:
       - main
