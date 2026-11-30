@@ -17,6 +17,20 @@ public interface IPluginManager
     List<IPluginContainer> Containers { get; }
 
     /// <summary>
+    /// Gets the effective plugin assembly paths, with bundled plugins taking precedence over user-installed plugins.
+    /// </summary>
+    /// <returns>The ordered plugin assembly paths.</returns>
+    List<string> GetPluginPaths();
+
+    /// <summary>
+    /// Installs a plugin DLL into the per-user plugin directory.
+    /// </summary>
+    /// <param name="path">The source DLL path.</param>
+    /// <param name="installedPath">The effective installed assembly path when installation succeeds.</param>
+    /// <returns>An exception when installation fails; otherwise, null.</returns>
+    Exception? Install(string path, out string? installedPath);
+
+    /// <summary>
     /// Loads all the plugins in the plugins folder.
     /// </summary>
     void Initialize();
