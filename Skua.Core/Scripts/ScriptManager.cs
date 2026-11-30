@@ -31,7 +31,8 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         Lazy<IScriptWait> wait,
         Lazy<IAuraMonitorService> auraMonitorService,
         IDiagnosticsService diagnostics,
-        IScriptPathResolver pathResolver)
+        IScriptPathResolver pathResolver,
+        IPluginManager pluginManager)
     {
         _lazyBot = scriptInterface;
         _lazyHandlers = handlers;
@@ -42,6 +43,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
         _logger = logger;
         _diagnostics = diagnostics;
         _pathResolver = pathResolver;
+        _pluginManager = pluginManager;
     }
 
     private readonly Lazy<IScriptInterface> _lazyBot;
@@ -53,6 +55,7 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
     private readonly ILogService _logger;
     private readonly IDiagnosticsService _diagnostics;
     private readonly IScriptPathResolver _pathResolver;
+    private readonly IPluginManager _pluginManager;
 
     private IScriptHandlers Handlers => _lazyHandlers.Value;
     private IScriptSkill Skills => _lazySkills.Value;
@@ -67,8 +70,6 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
     private bool _runScriptStoppingBool;
     private readonly object _configuredLock = new();
     private readonly Dictionary<string, bool> _configured = new();
-    private readonly object _refCacheLock = new();
-    private readonly List<string> _refCache = new();
     private readonly ReaderWriterLockSlim _includedFilesLock = new();
     private readonly List<string> _includedFiles = new();
     private ScriptLoadContext? _currentLoadContext;
@@ -600,25 +601,12 @@ public partial class ScriptManager : ObservableObject, IScriptManager, IDisposab
 
     private HashSet<string> GetReferences()
     {
-        HashSet<string> references = new();
+        HashSet<string> references = new(StringComparer.OrdinalIgnoreCase);
 
-        lock (_refCacheLock)
+        foreach (string file in _pluginManager.GetPluginPaths())
         {
-            if (_refCache.Count == 0 && Directory.Exists(ClientFileSources.SkuaPluginsDIR))
-            {
-                foreach (string file in Directory.EnumerateFiles(ClientFileSources.SkuaPluginsDIR, "*.dll"))
-                {
-                    if (CanLoadAssembly(file))
-                    {
-                        _refCache.Add(file);
-                        references.Add(file);
-                    }
-                }
-            }
-            else
-            {
-                references.UnionWith(_refCache);
-            }
+            if (CanLoadAssembly(file))
+                references.Add(file);
         }
 
         return references;
