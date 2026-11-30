@@ -14,6 +14,24 @@ public class CosmeticSet
     [JsonProperty("gender")]
     public char? Gender { get; set; }
 
+    [JsonProperty("baseColor")]
+    public int? BaseColor { get; set; }
+
+    [JsonProperty("trimColor")]
+    public int? TrimColor { get; set; }
+
+    [JsonProperty("accessoryColor")]
+    public int? AccessoryColor { get; set; }
+
+    [JsonProperty("eyeColor")]
+    public int? EyeColor { get; set; }
+
+    [JsonProperty("skinColor")]
+    public int? SkinColor { get; set; }
+
+    [JsonProperty("hairColor")]
+    public int? HairColor { get; set; }
+
     [JsonProperty("helm")]
     public CosmeticItem? Helm { get; set; }
 
@@ -34,6 +52,12 @@ public class CosmeticSet
 
     [JsonIgnore]
     public bool HasAnyItem => Armor != null || Helm != null || Cape != null || Weapon != null || Pet != null || Misc != null;
+
+    [JsonIgnore]
+    public bool HasAnyColors => BaseColor.HasValue || TrimColor.HasValue || AccessoryColor.HasValue || EyeColor.HasValue || SkinColor.HasValue || HairColor.HasValue;
+
+    [JsonIgnore]
+    public bool HasAnyAppearance => HasAnyItem || HasAnyColors;
 
     [JsonIgnore]
     public string Summary
@@ -59,5 +83,11 @@ public class CosmeticSet
         Weapon = null;
         Pet = null;
         Misc = null;
+        BaseColor = null;
+        TrimColor = null;
+        AccessoryColor = null;
+        EyeColor = null;
+        SkinColor = null;
+        HairColor = null;
     }
 }
