@@ -54,7 +54,7 @@ public partial class CosmeticsWindow : Window
         _service.SetsUpdated += OnServiceSetsUpdated;
 
         Loaded += CosmeticsWindow_Loaded;
-        Closing += CosmeticsWindow_Closing;
+        Closed += CosmeticsWindow_Closed;
     }
 
     private async void CosmeticsWindow_Loaded(object? sender, RoutedEventArgs e)
@@ -97,14 +97,15 @@ public partial class CosmeticsWindow : Window
                 CatalogStatusText.Text = $"Initialization failed: {ex.Message}";
         }
     }
-    private void CosmeticsWindow_Closing(object? sender, WindowClosingEventArgs e)
+    private void CosmeticsWindow_Closed(object? sender, EventArgs e)
     {
-        if (_service != null)
-        {
-            _service.CatalogUpdated -= OnServiceCatalogUpdated;
-            _service.FavoritesUpdated -= OnServiceFavoritesUpdated;
-            _service.SetsUpdated -= OnServiceSetsUpdated;
-        }
+        _searchDebounceCts?.Cancel();
+        _searchDebounceCts?.Dispose();
+        _searchDebounceCts = null;
+
+        _service.CatalogUpdated -= OnServiceCatalogUpdated;
+        _service.FavoritesUpdated -= OnServiceFavoritesUpdated;
+        _service.SetsUpdated -= OnServiceSetsUpdated;
     }
 
     #region Global Quick Action Bar
@@ -180,6 +181,9 @@ public partial class CosmeticsWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
+            if (!IsVisible)
+                return;
+
             CatalogStatusText.Text = $"{_service.AllItems.Count:N0} items (Local Machine)";
             FilterCatalog();
         });
@@ -189,6 +193,9 @@ public partial class CosmeticsWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
+            if (!IsVisible)
+                return;
+
             if (_activeCategory == "Favorites")
                 FilterCatalog();
             else if (_selectedItem != null)
@@ -319,19 +326,25 @@ public partial class CosmeticsWindow : Window
         FilterCatalog();
     }
 
-    private void SearchBox_TextChanged(object? sender, TextChangedEventArgs e)
+    private async void SearchBox_TextChanged(object? sender, TextChangedEventArgs e)
     {
         _searchDebounceCts?.Cancel();
-        _searchDebounceCts = new CancellationTokenSource();
-        var token = _searchDebounceCts.Token;
+        _searchDebounceCts?.Dispose();
 
-        Task.Delay(180, token).ContinueWith(t =>
+        CancellationTokenSource debounceSource = new();
+        _searchDebounceCts = debounceSource;
+
+        try
         {
-            if (!t.IsCanceled)
-            {
-                Dispatcher.UIThread.Post(FilterCatalog);
-            }
-        }, TaskScheduler.Default);
+            await Task.Delay(180, debounceSource.Token);
+
+            if (IsVisible && !debounceSource.IsCancellationRequested)
+                FilterCatalog();
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer search query replaced this debounce operation.
+        }
     }
 
     private void SearchBox_KeyUp(object? sender, KeyEventArgs e)
@@ -339,6 +352,8 @@ public partial class CosmeticsWindow : Window
         if (e.Key == Key.Enter)
         {
             _searchDebounceCts?.Cancel();
+            _searchDebounceCts?.Dispose();
+            _searchDebounceCts = null;
             FilterCatalog();
         }
     }
@@ -356,19 +371,24 @@ public partial class CosmeticsWindow : Window
 
         var progress = new Progress<string>(msg =>
         {
-            Dispatcher.UIThread.Post(() => CatalogStatusText.Text = msg);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (IsVisible)
+                    CatalogStatusText.Text = msg;
+            });
         });
 
         var (success, message, newCount) = await _service.CheckAndUpdateCatalogAsync(progress);
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (!IsVisible)
+                return;
+
             BtnSyncUpdates.IsEnabled = true;
             CatalogStatusText.Text = message;
             if (newCount > 0)
-            {
                 FilterCatalog();
-            }
         });
     }
 
