@@ -507,6 +507,12 @@ public class CosmeticsService : IDisposable
             await Task.Delay(100, cancellationToken);
         }
 
+        if (set.HasAnyColors)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SetColors(set.BaseColor, set.TrimColor, set.AccessoryColor, set.EyeColor, set.SkinColor, set.HairColor, reloadGear: false);
+        }
+
         if (set.Armor != null)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1119,6 +1125,14 @@ public class CosmeticsService : IDisposable
 
         try
         {
+            (int baseColor, int trimColor, int accessoryColor, int eyeColor, int skinColor, int hairColor) = GetCurrentColors();
+            set.BaseColor = baseColor;
+            set.TrimColor = trimColor;
+            set.AccessoryColor = accessoryColor;
+            set.EyeColor = eyeColor;
+            set.SkinColor = skinColor;
+            set.HairColor = hairColor;
+
             // 1. Populate from active cosmetic overrides if present
             if (CurrentVisualSet.Armor != null) set.Armor = CurrentVisualSet.Armor;
             if (CurrentVisualSet.Helm != null) set.Helm = CurrentVisualSet.Helm;
