@@ -31,6 +31,8 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     private readonly object _stateLock = new();
     private CancellationTokenSource? _timerCts;
     private Task? _monitorTask;
+    private int _checkInProgress;
+    private int _recoveryInProgress;
     private long _lastProgressTimestamp;
     // "p:<uid>": how the server names this player as the actor in combat results. Refreshed every check, since a
     // relog gives a new uid; null while no script is watched.
@@ -276,7 +278,7 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
                     if (token.IsCancellationRequested || !IsRunning)
                         break;
 
-                    CheckWatchdogState(token);
+                    QueueWatchdogCheck(token);
                 }
                 catch (OperationCanceledException)
                 {
@@ -301,6 +303,48 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
                 }
             }
         }
+    }
+
+    // The timer never performs game-state reads itself. A stalled Flash/dispatcher read
+    // can hold this worker, but cannot stop the monitor from ticking or block shutdown.
+    private void QueueWatchdogCheck(CancellationToken token)
+    {
+        if (token.IsCancellationRequested || Interlocked.CompareExchange(ref _checkInProgress, 1, 0) != 0)
+            return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (!token.IsCancellationRequested && IsRunning)
+                    CheckWatchdogState(token);
+            }
+            finally
+            {
+                Volatile.Write(ref _checkInProgress, 0);
+            }
+        });
+    }
+
+    // Recovery has its own single-flight worker so slow Flash/game operations never hold
+    // the state-observation worker or the periodic monitor loop.
+    private void QueueRecovery(int tier, long lastProgress, Action recovery, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || Interlocked.CompareExchange(ref _recoveryInProgress, 1, 0) != 0)
+            return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (!token.IsCancellationRequested && IsRunning && TryEnterTier(tier, lastProgress))
+                    recovery();
+            }
+            finally
+            {
+                Volatile.Write(ref _recoveryInProgress, 0);
+            }
+        });
     }
 
     private void CheckWatchdogState(CancellationToken token)
@@ -336,27 +380,22 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
         // Tier 1: Soft Rescue (at base timeout, e.g. 300s / 5m)
         if (elapsedSeconds >= baseTimeout && _currentTier < 1)
         {
-            if (!token.IsCancellationRequested && IsRunning)
-                ExecuteTier1Rescue(elapsedSeconds, baseTimeout, lastProgress);
+            QueueRecovery(1, lastProgress, () => ExecuteTier1Rescue(elapsedSeconds, baseTimeout, lastProgress), token);
         }
         // Tier 2: Room Refresh (1 minute after Tier 1, e.g. 360s / 6m)
         else if (elapsedSeconds >= tier2Threshold && _currentTier < 2)
         {
-            if (!token.IsCancellationRequested && IsRunning)
-                ExecuteTier2Rescue(elapsedSeconds, lastProgress);
+            QueueRecovery(2, lastProgress, () => ExecuteTier2Rescue(elapsedSeconds, lastProgress), token);
         }
         // Tier 3: Critical Restart (2 minutes after Tier 1, e.g. 420s / 7m)
         else if (elapsedSeconds >= tier3Threshold && _currentTier < 3)
         {
-            if (!token.IsCancellationRequested && IsRunning)
-                ExecuteTier3Recovery(elapsedSeconds, lastProgress);
+            QueueRecovery(3, lastProgress, () => ExecuteTier3Recovery(elapsedSeconds, lastProgress), token);
         }
     }
 
     private void ExecuteTier1Rescue(double elapsedSeconds, int baseTimeout, long lastProgress)
     {
-        if (!TryEnterTier(1, lastProgress))
-            return;
         _logger.ScriptLog($"[Watchdog] Stalled for {elapsedSeconds:F0}s (threshold: {baseTimeout}s). Executing Tier 1 rescue (Revive / Target Reset)...");
         _diagnostics.RecordEvent("Watchdog", "Tier1_SoftRescue", elapsedSeconds, "seconds");
 
@@ -389,8 +428,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     private void ExecuteTier2Rescue(double elapsedSeconds, long lastProgress)
     {
-        if (!TryEnterTier(2, lastProgress))
-            return;
         _logger.ScriptLog($"[Watchdog] Still stalled after {elapsedSeconds:F0}s. Executing Tier 2 rescue (Reloading Map {Map.Name})...");
         _diagnostics.RecordEvent("Watchdog", "Tier2_RoomRefresh", elapsedSeconds, "seconds");
 
@@ -414,8 +451,6 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     private void ExecuteTier3Recovery(double elapsedSeconds, long lastProgress)
     {
-        if (!TryEnterTier(3, lastProgress))
-            return;
         _logger.ScriptLog($"[Watchdog] Critical stall detected ({elapsedSeconds:F0}s). Executing Tier 3 recovery (Script Restart)...");
         _diagnostics.RecordEvent("Watchdog", "Tier3_CriticalRestart", elapsedSeconds, "seconds");
 
