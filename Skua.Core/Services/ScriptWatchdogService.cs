@@ -231,11 +231,12 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
             _rescueEcho = null;
             _lastProgressTimestamp = Stopwatch.GetTimestamp();
 
-            _timerCts?.Cancel();
-            _timerCts?.Dispose();
-            _timerCts = new CancellationTokenSource();
+            CancellationTokenSource monitorCts = new();
+            _timerCts = monitorCts;
 
-            _monitorTask = Task.Run(() => MonitorLoopAsync(_timerCts.Token));
+            // Capture this run's source, never the mutable service field. Stop may clear
+            // _timerCts before the scheduled delegate begins executing.
+            _monitorTask = Task.Run(() => MonitorLoopAsync(monitorCts));
         }
     }
 
@@ -250,38 +251,61 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
             _currentTier = 0;
             _myActorTag = null;
 
-            _timerCts?.Cancel();
-            _timerCts?.Dispose();
+            CancellationTokenSource? monitorCts = _timerCts;
             _timerCts = null;
+            monitorCts?.Cancel();
+
+            // The monitor owns disposal and releases the source after its loop exits.
         }
     }
 
-    private async Task MonitorLoopAsync(CancellationToken token)
+    private async Task MonitorLoopAsync(CancellationTokenSource monitorCts)
     {
-        using PeriodicTimer timer = new(TimeSpan.FromSeconds(5));
-        while (!token.IsCancellationRequested)
+        CancellationToken token = monitorCts.Token;
+
+        try
         {
-            try
+            using PeriodicTimer timer = new(TimeSpan.FromSeconds(5));
+            while (!token.IsCancellationRequested)
             {
-                if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
-                    break;
+                try
+                {
+                    if (!await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                        break;
 
-                CheckWatchdogState();
+                    if (token.IsCancellationRequested || !IsRunning)
+                        break;
+
+                    CheckWatchdogState(token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"[Watchdog] Error in monitor loop: {ex}");
+                }
             }
-            catch (OperationCanceledException)
+        }
+        finally
+        {
+            monitorCts.Dispose();
+
+            lock (_stateLock)
             {
-                break;
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"[Watchdog] Error in monitor loop: {ex}");
+                if (ReferenceEquals(_timerCts, monitorCts))
+                {
+                    _timerCts = null;
+                    _monitorTask = null;
+                }
             }
         }
     }
 
-    private void CheckWatchdogState()
+    private void CheckWatchdogState(CancellationToken token)
     {
-        if (!Options.EnableScriptWatchdog || !Manager.ScriptRunning)
+        if (token.IsCancellationRequested || !IsRunning || !Options.EnableScriptWatchdog || !Manager.ScriptRunning)
             return;
 
         // Grace conditions: do not trigger stall recovery during pauses or active relogins
@@ -293,6 +317,9 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
         }
 
         RefreshActorTag();
+
+        if (token.IsCancellationRequested || !IsRunning)
+            return;
 
         long lastProgress = Volatile.Read(ref _lastProgressTimestamp);
         if (lastProgress == 0)
@@ -309,17 +336,20 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
         // Tier 1: Soft Rescue (at base timeout, e.g. 300s / 5m)
         if (elapsedSeconds >= baseTimeout && _currentTier < 1)
         {
-            ExecuteTier1Rescue(elapsedSeconds, baseTimeout, lastProgress);
+            if (!token.IsCancellationRequested && IsRunning)
+                ExecuteTier1Rescue(elapsedSeconds, baseTimeout, lastProgress);
         }
         // Tier 2: Room Refresh (1 minute after Tier 1, e.g. 360s / 6m)
         else if (elapsedSeconds >= tier2Threshold && _currentTier < 2)
         {
-            ExecuteTier2Rescue(elapsedSeconds, lastProgress);
+            if (!token.IsCancellationRequested && IsRunning)
+                ExecuteTier2Rescue(elapsedSeconds, lastProgress);
         }
         // Tier 3: Critical Restart (2 minutes after Tier 1, e.g. 420s / 7m)
         else if (elapsedSeconds >= tier3Threshold && _currentTier < 3)
         {
-            ExecuteTier3Recovery(elapsedSeconds, lastProgress);
+            if (!token.IsCancellationRequested && IsRunning)
+                ExecuteTier3Recovery(elapsedSeconds, lastProgress);
         }
     }
 
@@ -430,11 +460,21 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
-            return;
+        lock (_stateLock)
+        {
+            if (_disposed)
+                return;
 
-        _disposed = true;
-        Stop();
+            _disposed = true;
+            _isRunning = false;
+            _currentTier = 0;
+            _myActorTag = null;
+
+            CancellationTokenSource? monitorCts = _timerCts;
+            _timerCts = null;
+            monitorCts?.Cancel();
+        }
+
         StrongReferenceMessenger.Default.UnregisterAll(this);
     }
 }
