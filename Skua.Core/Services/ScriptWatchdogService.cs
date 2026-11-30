@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Messaging;
+using System.Collections.Concurrent;
 using Newtonsoft.Json.Linq;
 using Skua.Core.Interfaces;
 using Skua.Core.Interfaces.Services;
@@ -31,7 +32,7 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     private readonly object _stateLock = new();
     private CancellationTokenSource? _timerCts;
     private Task? _monitorTask;
-    private int _checkInProgress;
+    private readonly ConcurrentDictionary<CancellationToken, byte> _checksInProgress = new();
     private int _recoveryInProgress;
     private long _lastProgressTimestamp;
     // "p:<uid>": how the server names this player as the actor in combat results. Refreshed every check, since a
@@ -309,7 +310,7 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     // can hold this worker, but cannot stop the monitor from ticking or block shutdown.
     private void QueueWatchdogCheck(CancellationToken token)
     {
-        if (token.IsCancellationRequested || Interlocked.CompareExchange(ref _checkInProgress, 1, 0) != 0)
+        if (token.IsCancellationRequested || !_checksInProgress.TryAdd(token, 0))
             return;
 
         _ = Task.Run(() =>
@@ -321,7 +322,7 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
             }
             finally
             {
-                Volatile.Write(ref _checkInProgress, 0);
+                _checksInProgress.TryRemove(token, out _);
             }
         });
     }
