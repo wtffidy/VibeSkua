@@ -159,13 +159,16 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     private void OnExtensionPacket(ExtensionPacketMessage message)
     {
         string? me = _myActorTag;
-        // Combat packets can continue arriving for a shadow/phantom avatar. Only count damage
-        // while the local character is fully loaded and the game reports an active combat state.
-        if (me is null || !Player.Loaded || !Player.InCombat)
+        if (me is null)
             return;
 
         try
         {
+            // Combat packets can continue arriving for a shadow/phantom avatar. Only count damage
+            // while the local character is fully loaded and the game reports an active combat state.
+            if (!Player.Loaded || !Player.InCombat)
+                return;
+
             if (message.Packet is not JObject packet
                 || packet["params"] is not JObject parameters
                 || (string?)parameters["type"] != "json"
