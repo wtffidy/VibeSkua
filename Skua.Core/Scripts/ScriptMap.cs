@@ -39,6 +39,7 @@ public partial class ScriptMap : IScriptMap
     private readonly Lazy<IScriptManager> _lazyManager;
     private readonly IDialogService _dialogService;
     private readonly Lazy<IScriptSend> _lazySend;
+    private readonly object _joinLock = new();
 
     private IFlashUtil Flash => _lazyFlash.Value;
     private IScriptPlayer Player => _lazyPlayer.Value;
@@ -134,7 +135,10 @@ public partial class ScriptMap : IScriptMap
 
     public void Join(string map, string cell = "Enter", string pad = "Spawn", bool ignoreCheck = false, bool autoCorrect = true)
     {
-        _Join(map, cell, pad, ignoreCheck, autoCorrect);
+        // A map transition is global client state. Serialize joins so concurrent callers cannot
+        // issue overlapping tfer packets while the previous map is still initializing.
+        lock (_joinLock)
+            _Join(map, cell, pad, ignoreCheck, autoCorrect);
     }
 
     private void _Join(string map, string cell = "Enter", string pad = "Spawn", bool ignoreCheck = false, bool autoCorrect = true)
@@ -143,18 +147,34 @@ public partial class ScriptMap : IScriptMap
         LastMap = mapName;
         if (!Player.Playing || !Player.Loaded || (!ignoreCheck && Name == map))
             return;
+
         int i = 0;
         while (Name != mapName && !Manager.ShouldExit && ++i < Options.JoinMapTries)
         {
             // Private room: map-<Private Number>, or map-100000 while no number is set (0 or less)
             if ((Options.PrivateRooms && !map.Contains('-')) || map.Contains("-1e9"))
                 map = $"{mapName}-{(Options.PrivateNumber > 0 ? Options.PrivateNumber : 100000)}";
+
             Wait.ForActionCooldown(GameActions.Transfer);
+            if (Manager.ShouldExit)
+                break;
+
             JoinPacket(map, cell, pad);
-            if (!Wait.ForMapLoad(map, 20) && !Manager.ShouldExit)
-                Jump(Player.Cell, Player.Pad, autoCorrect);
-            else
-                Jump(cell, pad, autoCorrect);
+
+            // ForMapLoad uses WAIT_SLEEP (100 ms) per timeout unit, so 200 is approximately 20 seconds.
+            // If the destination is still loading, wait for that same transition to settle before retrying.
+            if (!Wait.ForMapLoad(map, 200))
+            {
+                if (Manager.ShouldExit || !Wait.ForTrue(() => !Loading && Player.Loaded, 600))
+                    break;
+
+                // The first tfer may have completed after its destination-name wait timed out.
+                // Only issue another tfer once the previous load is fully finished.
+                if (Name != mapName)
+                    continue;
+            }
+
+            Jump(cell, pad, autoCorrect);
             Thread.Sleep(Options.ActionDelay);
         }
     }
