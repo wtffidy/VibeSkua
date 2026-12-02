@@ -169,6 +169,13 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
             if (!Player.Loaded || !Player.InCombat)
                 return;
 
+            // A stale/shadow avatar can keep emitting combat results after the local target has vanished.
+            // Only treat damage against the currently selected, live monster in this cell as real progress.
+            Skua.Core.Models.Monsters.Monster? target = Player.Target;
+            if (target is null || !target.Alive || target.ID <= 0
+                || !string.Equals(target.Cell, Player.Cell, StringComparison.OrdinalIgnoreCase))
+                return;
+
             if (message.Packet is not JObject packet
                 || packet["params"] is not JObject parameters
                 || (string?)parameters["type"] != "json"
@@ -177,8 +184,8 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
 
             bool hit = (string?)data["cmd"] switch
             {
-                "ct" => data["sarsa"] is JArray results && results.Any(r => r is JObject result && IsOwnHitOnMonster(result, me)),
-                "sars" => IsOwnHitOnMonster(data, me),
+                "ct" => data["sarsa"] is JArray results && results.Any(r => r is JObject result && IsOwnHitOnMonster(result, me, target.ID)),
+                "sars" => IsOwnHitOnMonster(data, me, target.ID),
                 _ => false
             };
             if (hit)
@@ -191,14 +198,17 @@ public class ScriptWatchdogService : IScriptWatchdogService, IDisposable
     }
 
     // One action result: {cInf: "p:<uid>", iRes: 1, a: [{tInf: "m:<id>", hp: <damage>}, ...]}. Negative hp is a heal.
-    private static bool IsOwnHitOnMonster(JObject result, string me)
+    private static bool IsOwnHitOnMonster(JObject result, string me, int targetId)
     {
         if ((string?)result["cInf"] != me || (int?)result["iRes"] != 1 || result["a"] is not JArray targets)
             return false;
 
+        string expectedTarget = $"m:{targetId}";
         foreach (JToken target in targets)
         {
-            if (target is JObject t && ((string?)t["tInf"])?.StartsWith("m:", StringComparison.Ordinal) == true && (double?)t["hp"] > 0)
+            if (target is JObject t
+                && string.Equals((string?)t["tInf"], expectedTarget, StringComparison.Ordinal)
+                && (double?)t["hp"] > 0)
                 return true;
         }
 
