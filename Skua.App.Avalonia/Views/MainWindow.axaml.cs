@@ -123,6 +123,8 @@ public partial class MainWindow : Window
     private bool _isHiddenTab;
     // Frame rate, quality and sound limits of a hidden tab or headless mode, and giving the account's own back.
     private readonly Skua.Core.Utils.ClientLimits _limits;
+    private readonly Skua.Core.Utils.SystemResourceMonitor _resourceMonitor = new();
+    private readonly Skua.Core.Utils.AdaptiveResourceGovernor _resourceGovernor = new();
     private Skua.Core.Utils.StatusFileWriter? _locationWriter;
 
     private bool IsGraphicsLimited => _isHiddenTab || _options.HeadlessMode;
@@ -142,7 +144,34 @@ public partial class MainWindow : Window
     /// Applies or lifts the limits after the tab was hidden or shown, or headless mode was switched; also runs every
     /// second, which keeps the limit and tries again to give back a setting that did not take.
     /// </summary>
-    private void UpdateGraphicsLimit() => _limits.Update(IsGraphicsLimited, _options.HeadlessMode);
+    private void UpdateGraphicsLimit()
+    {
+        bool governorEnabled = false;
+        try
+        {
+            governorEnabled = Ioc.Default.GetRequiredService<ISettingsService>().Get("AdaptiveResourceGovernorEnabled", false);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"Adaptive resource governor settings could not be read: {ex.Message}");
+        }
+
+        int? adaptiveFpsLimit = null;
+        if (governorEnabled)
+        {
+            if (_resourceMonitor.TrySample(out Skua.Core.Utils.SystemResourceSample sample) && _resourceGovernor.Update(sample))
+            {
+                Trace.WriteLine($"Adaptive resource governor: {_resourceGovernor.Level} (CPU {sample.CpuPercent}%, memory {sample.MemoryPercent}%). FPS cap: {_resourceGovernor.FpsLimit ?? 0}.");
+            }
+            adaptiveFpsLimit = _resourceGovernor.FpsLimit;
+        }
+        else if (_resourceGovernor.Reset())
+        {
+            Trace.WriteLine("Adaptive resource governor disabled; restoring normal rendering limits.");
+        }
+
+        _limits.Update(IsGraphicsLimited, _options.HeadlessMode, adaptiveFpsLimit);
+    }
 
     public void HideTitleBar()
     {

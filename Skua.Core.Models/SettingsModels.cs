@@ -167,6 +167,10 @@ public class SharedSettings
     [JsonPropertyName("ClientsAs32Bit")]
     public bool ClientsAs32Bit { get; set; } = false;
 
+    /// <summary>Adapt visible clients' rendering FPS to sustained system CPU and memory pressure. Off by default.</summary>
+    [JsonPropertyName("AdaptiveResourceGovernorEnabled")]
+    public bool AdaptiveResourceGovernorEnabled { get; set; } = false;
+
     [JsonPropertyName("CurrentTheme")]
     public string CurrentTheme { get; set; } = "Skua,Dark,#FF607D8B,#FF607D8B,#FF000000,#FF000000,true,4.5,Medium,All";
 
