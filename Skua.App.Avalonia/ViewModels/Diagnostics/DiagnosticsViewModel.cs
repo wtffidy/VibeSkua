@@ -13,7 +13,7 @@ namespace Skua.App.Avalonia.ViewModels.Diagnostics;
 
 public sealed partial class DiagnosticsViewModel : BotControlViewModelBase, IDisposable
 {
-    private const double HighPollingCallsPerSecond = 20d;
+    internal const double HighPollingCallsPerSecond = 20d;
 
     private readonly IDiagnosticsService _diagnosticsService;
     private readonly IDispatcherService _dispatcherService;
