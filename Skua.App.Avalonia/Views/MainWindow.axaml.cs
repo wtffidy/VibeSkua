@@ -121,7 +121,7 @@ public partial class MainWindow : Window
     private bool _isFlashLoaded;
     private bool _isTitleBarPermanentlyHidden = false;
     private bool _isHiddenTab;
-    // Frame rate, quality and sound limits of a hidden tab or headless mode, and giving the account's own back.
+    // Per-client rendering limits and machine-wide resource monitoring. Hidden/headless limits always take priority.
     private readonly Skua.Core.Utils.ClientLimits _limits;
     private readonly Skua.Core.Utils.SystemResourceMonitor _resourceMonitor = new();
     private readonly Skua.Core.Utils.AdaptiveResourceGovernor _resourceGovernor = new();
@@ -141,8 +141,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Applies or lifts the limits after the tab was hidden or shown, or headless mode was switched; also runs every
-    /// second, which keeps the limit and tries again to give back a setting that did not take.
+    /// Applies or lifts hidden-tab and headless limits, advances adaptive resource sampling, and retries restoring
+    /// settings that Flash did not accept. Called when visibility changes and once per second.
     /// </summary>
     private void UpdateGraphicsLimit()
     {
