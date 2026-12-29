@@ -1,4 +1,5 @@
 using Skua.Core.Interfaces;
+using System.Collections.Concurrent;
 using Skua.Core.Models.Diagnostics;
 using System.Diagnostics;
 using System.Text.Json;
@@ -20,7 +21,7 @@ public sealed class DiagnosticsService : IDiagnosticsService
     private readonly Queue<DiagnosticEvent> _events = new(MaxEvents);
     private readonly Queue<DiagnosticSnapshot> _snapshots = new(MaxSnapshots);
     private readonly object _scriptApiProfilesSync = new();
-    private readonly Dictionary<ScriptApiProfileKey, ScriptApiProfileAccumulator> _scriptApiProfiles = new();
+    private readonly ConcurrentDictionary<ScriptApiProfileKey, ScriptApiProfileAccumulator> _scriptApiProfiles = new();
     private readonly bool _environmentEnabled;
     private Task? _samplingTask;
     private DiagnosticSnapshot? _latestSnapshot;
@@ -95,15 +96,18 @@ public sealed class DiagnosticsService : IDiagnosticsService
             ScriptApiProfileKey key = new(normalizedScriptName, normalizedOperation);
             ScriptApiProfileAccumulator accumulator;
 
-            lock (_scriptApiProfilesSync)
+            if (!_scriptApiProfiles.TryGetValue(key, out accumulator!))
             {
-                if (!_scriptApiProfiles.TryGetValue(key, out accumulator!))
+                lock (_scriptApiProfilesSync)
                 {
-                    if (_scriptApiProfiles.Count >= MaxScriptApiProfiles)
-                        return;
+                    if (!_scriptApiProfiles.TryGetValue(key, out accumulator!))
+                    {
+                        if (_scriptApiProfiles.Count >= MaxScriptApiProfiles)
+                            return;
 
-                    accumulator = new ScriptApiProfileAccumulator();
-                    _scriptApiProfiles.Add(key, accumulator);
+                        accumulator = new ScriptApiProfileAccumulator();
+                        _scriptApiProfiles.TryAdd(key, accumulator);
+                    }
                 }
             }
 
@@ -117,9 +121,7 @@ public sealed class DiagnosticsService : IDiagnosticsService
 
     public IReadOnlyList<ScriptApiProfileSnapshot> GetRecentScriptApiProfiles()
     {
-        KeyValuePair<ScriptApiProfileKey, ScriptApiProfileAccumulator>[] entries;
-        lock (_scriptApiProfilesSync)
-            entries = _scriptApiProfiles.ToArray();
+        KeyValuePair<ScriptApiProfileKey, ScriptApiProfileAccumulator>[] entries = _scriptApiProfiles.ToArray();
 
         long nowSecond = Environment.TickCount64 / 1000;
         List<ScriptApiProfileSnapshot> profiles = new(entries.Length);
@@ -134,8 +136,7 @@ public sealed class DiagnosticsService : IDiagnosticsService
 
     public void ClearScriptApiProfiles()
     {
-        lock (_scriptApiProfilesSync)
-            _scriptApiProfiles.Clear();
+        _scriptApiProfiles.Clear();
     }
 
     public void RecordEvent(
