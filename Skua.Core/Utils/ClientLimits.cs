@@ -3,27 +3,23 @@ using Skua.Core.Interfaces;
 namespace Skua.Core.Utils;
 
 /// <summary>
-/// What a client behind another tab, or in headless mode, is limited to (frame rate, quality, sound), and giving the
-/// account's own settings back when the limit ends.
+/// Applies rendering and sound limits to a client behind another tab or in headless mode, and gives the account's own
+/// settings back when the limit ends. An optional adaptive FPS cap can also be applied to visible clients.
 /// </summary>
 /// <remarks>
 /// A Flash write that fails says nothing, so every setting given back is read again: it is forgotten only once the
-/// game shows it, and the next <see cref="Update"/> (the window calls it every second) tries again until then. The
-/// volume is the exception: it is given up after a few tries.
+/// game shows it, and the next <see cref="Update"/> tries again until then. The volume is the exception: it is given up
+/// after a few tries.
 /// </remarks>
 public sealed class ClientLimits(IFlashUtil flash)
 {
     public const int LimitedFps = 2;
-    // The game's SoundFX plays every sound through its own SoundTransform, the field "stf". Read from the game's root,
-    // not through "world": a logout clears the world but keeps the mixer, and its volume, for the next login.
     private const string MixerVolumePath = "mixer.stf.volume";
-    // A volume that can't be read (nothing loaded yet) is tried again only this often, in updates (seconds).
     private const int UnreadableVolumePause = 10;
-    // A volume the game does not take back is given up after this many updates.
     private const int MaxVolumeRestores = 5;
 
-    // What the game was set to before it was limited; null when it was not changed, or was given back.
     private int? _ownFps;
+    private int? _lastAppliedFpsLimit;
     private string? _ownQuality;
     private double? _ownVolume;
     private int _volumePause;
@@ -33,14 +29,24 @@ public sealed class ClientLimits(IFlashUtil flash)
     public bool HasSavedSettings => _ownFps is not null || _ownQuality is not null || _ownVolume is not null;
 
     /// <summary>
-    /// Applies or lifts the limits. Also called every second while limited: the game goes back to its own frame rate,
-    /// quality and volume on a login and when its settings change, and that newer setting is the one given back later.
+    /// Applies or lifts the limits. Hidden tabs and headless clients always use the existing 2 FPS/LOW-quality limit.
+    /// An adaptive FPS cap applies only when the client is otherwise visible and never raises the account's own FPS.
     /// </summary>
     /// <param name="limitGraphics">A hidden tab or headless mode.</param>
     /// <param name="mute">Headless mode.</param>
-    public void Update(bool limitGraphics, bool mute)
+    /// <param name="adaptiveFpsLimit">An optional maximum FPS for visible clients under system resource pressure.</param>
+    public void Update(bool limitGraphics, bool mute, int? adaptiveFpsLimit = null)
     {
-        Try(limitGraphics ? LimitGraphics : RestoreGraphics);
+        int? fpsLimit = limitGraphics ? LimitedFps : adaptiveFpsLimit is > 0 ? adaptiveFpsLimit : null;
+
+        Try(() =>
+        {
+            if (fpsLimit is { } limit)
+                LimitFps(limit);
+            else
+                RestoreFps();
+        });
+        Try(limitGraphics ? LimitQuality : RestoreQuality);
         Try(mute ? Mute : RestoreVolume);
     }
 
@@ -50,15 +56,64 @@ public sealed class ClientLimits(IFlashUtil flash)
         catch { }
     }
 
-    private void LimitGraphics()
+    private void LimitFps(int limit)
     {
         int fps = flash.GetGameObject<int>("stage.frameRate");
-        if (fps > LimitedFps)
+        if (fps <= 0)
+            return;
+
+        // When the game still shows our previous cap, change the cap without mistaking it for the user's setting.
+        // This matters when a hidden tab (2 FPS) becomes visible while the adaptive 30 FPS cap is still active.
+        if (_ownFps is { } savedFps && _lastAppliedFpsLimit is { } lastApplied && fps == lastApplied)
         {
-            _ownFps = fps;
-            flash.SetGameObject("stage.frameRate", LimitedFps);
+            int desired = Math.Min(savedFps, limit);
+            if (desired != fps)
+                flash.SetGameObject("stage.frameRate", desired);
+            _lastAppliedFpsLimit = desired;
+            return;
         }
 
+        // The user or the game changed FPS while a cap was active. Remember that newer value if it exceeds the cap.
+        if (fps > limit)
+        {
+            _ownFps = fps;
+            flash.SetGameObject("stage.frameRate", limit);
+            _lastAppliedFpsLimit = limit;
+            return;
+        }
+
+        // A lower value that is not our previous cap is a newer user/game setting; do not overwrite it on restore.
+        _ownFps = null;
+        _lastAppliedFpsLimit = null;
+    }
+
+    private void RestoreFps()
+    {
+        if (_ownFps is not { } fps)
+            return;
+
+        int currentFps = flash.GetGameObject<int>("stage.frameRate");
+        if (currentFps <= 0)
+            return;
+
+        // Do not overwrite an FPS change made after the last adaptive update.
+        if (_lastAppliedFpsLimit is { } lastApplied && currentFps != lastApplied)
+        {
+            _ownFps = null;
+            _lastAppliedFpsLimit = null;
+            return;
+        }
+
+        flash.SetGameObject("stage.frameRate", fps);
+        if (flash.GetGameObject<int>("stage.frameRate") == fps)
+        {
+            _ownFps = null;
+            _lastAppliedFpsLimit = null;
+        }
+    }
+
+    private void LimitQuality()
+    {
         if (flash.GetGameObject<string>("stage.quality") is { Length: > 0 } quality
             && !quality.Equals("LOW", StringComparison.OrdinalIgnoreCase))
         {
@@ -67,25 +122,14 @@ public sealed class ClientLimits(IFlashUtil flash)
         }
     }
 
-    private void RestoreGraphics()
+    private void RestoreQuality()
     {
-        // Each one on its own: a failed frame rate must not keep the quality from being given back.
-        Try(() =>
-        {
-            if (_ownFps is not { } fps)
-                return;
-            flash.SetGameObject("stage.frameRate", fps);
-            if (flash.GetGameObject<int>("stage.frameRate") == fps)
-                _ownFps = null;
-        });
-        Try(() =>
-        {
-            if (_ownQuality is not { } quality)
-                return;
-            flash.SetGameObject("stage.quality", quality);
-            if (string.Equals(flash.GetGameObject<string>("stage.quality"), quality, StringComparison.OrdinalIgnoreCase))
-                _ownQuality = null;
-        });
+        if (_ownQuality is not { } quality)
+            return;
+
+        flash.SetGameObject("stage.quality", quality);
+        if (string.Equals(flash.GetGameObject<string>("stage.quality"), quality, StringComparison.OrdinalIgnoreCase))
+            _ownQuality = null;
     }
 
     private void Mute()
@@ -97,7 +141,6 @@ public sealed class ClientLimits(IFlashUtil flash)
             return;
         }
 
-        // Nothing is saved or written when the volume can't be read: each failed Flash call costs time on the UI thread.
         if (flash.GetGameObject<double?>(MixerVolumePath) is not { } volume)
         {
             _volumePause = UnreadableVolumePause - 1;
@@ -114,7 +157,6 @@ public sealed class ClientLimits(IFlashUtil flash)
         _volumePause = 0;
         if (_ownVolume is not { } volume)
             return;
-        // Counted first: a write that throws is a try too.
         bool lastTry = ++_volumeRestores >= MaxVolumeRestores;
         if (lastTry)
             _ownVolume = null;

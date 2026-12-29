@@ -121,11 +121,25 @@ public partial class MainWindow : Window
     private bool _isFlashLoaded;
     private bool _isTitleBarPermanentlyHidden = false;
     private bool _isHiddenTab;
-    // Frame rate, quality and sound limits of a hidden tab or headless mode, and giving the account's own back.
+    private bool _isAutoHeadless;
+    // Per-client rendering limits and machine-wide resource monitoring. Hidden/headless limits always take priority.
     private readonly Skua.Core.Utils.ClientLimits _limits;
+    private readonly Skua.Core.Utils.SystemResourceMonitor _resourceMonitor = new();
+    private readonly Skua.Core.Utils.AdaptiveResourceGovernor _resourceGovernor = new();
     private Skua.Core.Utils.StatusFileWriter? _locationWriter;
 
-    private bool IsGraphicsLimited => _isHiddenTab || _options.HeadlessMode;
+    private bool IsHeadless => _options.HeadlessMode || _isAutoHeadless;
+
+    private bool IsGraphicsLimited => _isHiddenTab || IsHeadless;
+
+    private void UpdateHeadlessVisuals()
+    {
+        bool isHeadless = IsHeadless;
+        if (HeadlessOverlay != null)
+            HeadlessOverlay.IsVisible = isHeadless;
+        if (FlashHost != null)
+            FlashHost.IsVisible = !isHeadless && _isFlashLoaded;
+    }
 
     private void SetHiddenTab(bool hidden)
     {
@@ -139,10 +153,42 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Applies or lifts the limits after the tab was hidden or shown, or headless mode was switched; also runs every
-    /// second, which keeps the limit and tries again to give back a setting that did not take.
+    /// Applies or lifts hidden-tab and headless limits, advances adaptive resource sampling, and retries restoring
+    /// settings that Flash did not accept. Called when visibility changes and once per second.
     /// </summary>
-    private void UpdateGraphicsLimit() => _limits.Update(IsGraphicsLimited, _options.HeadlessMode);
+    private void UpdateGraphicsLimit()
+    {
+        // Read shared settings from disk so already-running client processes notice changes made by another VibeSkua window.
+        bool governorEnabled = Skua.Core.Models.SettingsFileReader.ReadBool("shared", "AdaptiveResourceGovernorEnabled");
+
+        int? adaptiveFpsLimit = null;
+        if (governorEnabled)
+        {
+            if (_resourceMonitor.TrySample(out Skua.Core.Utils.SystemResourceSample sample) && _resourceGovernor.Update(sample))
+            {
+                string response = _resourceGovernor.IsHeadless
+                    ? "automatic headless"
+                    : _resourceGovernor.FpsLimit is int fpsLimit ? $"{fpsLimit} FPS" : "normal FPS";
+                Trace.WriteLine($"Adaptive resource governor: {_resourceGovernor.Level} (CPU {sample.CpuPercent}%, memory {sample.MemoryPercent}%). Response: {response}.");
+            }
+            adaptiveFpsLimit = _resourceGovernor.FpsLimit;
+        }
+        else if (_resourceGovernor.Reset())
+        {
+            Trace.WriteLine("Adaptive resource governor disabled; restoring normal rendering limits.");
+        }
+
+        bool autoHeadless = governorEnabled && _resourceGovernor.IsHeadless;
+        if (autoHeadless != _isAutoHeadless)
+        {
+            _isAutoHeadless = autoHeadless;
+            if (autoHeadless)
+                Skua.Core.Utils.MemoryUtils.TrimWorkingSet();
+            UpdateHeadlessVisuals();
+        }
+
+        _limits.Update(IsGraphicsLimited, IsHeadless, adaptiveFpsLimit);
+    }
 
     public void HideTitleBar()
     {
@@ -342,9 +388,7 @@ public partial class MainWindow : Window
                 {
                     Dispatcher.UIThread.Post(() =>
                     {
-                        bool isHeadless = _options.HeadlessMode;
-                        if (HeadlessOverlay != null) HeadlessOverlay.IsVisible = isHeadless;
-                        if (FlashHost != null) FlashHost.IsVisible = !isHeadless && _isFlashLoaded;
+                        UpdateHeadlessVisuals();
                         UpdateGraphicsLimit();
                     });
                 }
@@ -561,8 +605,7 @@ public partial class MainWindow : Window
                 // Hiding alone leaves the indeterminate animation running at the monitor's refresh rate.
                 LoadingBar.IsIndeterminate = false;
                 LoadingBar.IsVisible = false;
-                FlashHost.IsVisible = !_options.HeadlessMode;
-                HeadlessOverlay.IsVisible = _options.HeadlessMode;
+                UpdateHeadlessVisuals();
                 try
                 {
                     FlashHost?.SetScaleMode(false);

@@ -421,3 +421,4 @@ skua_global_*.txt
 
 
 *.sln
+/Skua.AS3/skua/bin
