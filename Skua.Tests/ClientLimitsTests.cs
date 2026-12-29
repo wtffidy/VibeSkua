@@ -109,6 +109,19 @@ public sealed class ClientLimitsTests
     }
 
     [Fact]
+    public void Disabling_the_governor_does_not_overwrite_a_user_fps_change_since_the_last_update()
+    {
+        FakeFlash flash = new();
+        ClientLimits limits = new(flash);
+
+        limits.Update(false, false, 30);
+        flash.Write("stage.frameRate", 45);
+        limits.Update(false, false, null);
+
+        Assert.Equal(45, flash.Read("stage.frameRate"));
+    }
+
+    [Fact]
     public void A_lower_user_fps_value_is_not_replaced_when_the_cap_ends()
     {
         FakeFlash flash = new();
