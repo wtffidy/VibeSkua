@@ -29,6 +29,37 @@ public sealed class AdaptiveResourceGovernorTests
     }
 
     [Fact]
+    public void Memory_pressure_alone_triggers_the_elevated_limit()
+    {
+        AdaptiveResourceGovernor governor = new();
+        SystemResourceSample sample = new(40, 85);
+
+        Assert.False(governor.Update(sample));
+        Assert.False(governor.Update(sample));
+        Assert.True(governor.Update(sample));
+
+        Assert.Equal(ResourcePressureLevel.Elevated, governor.Level);
+        Assert.Equal(AdaptiveResourceGovernor.ElevatedFpsLimit, governor.FpsLimit);
+    }
+
+    [Fact]
+    public void Critical_pressure_escalates_an_elevated_governor_after_two_samples()
+    {
+        AdaptiveResourceGovernor governor = new();
+        SystemResourceSample elevated = new(80, 84);
+        governor.Update(elevated);
+        governor.Update(elevated);
+        governor.Update(elevated);
+
+        SystemResourceSample critical = new(93, 90);
+        Assert.False(governor.Update(critical));
+        Assert.True(governor.Update(critical));
+
+        Assert.Equal(ResourcePressureLevel.Critical, governor.Level);
+        Assert.Equal(AdaptiveResourceGovernor.CriticalFpsLimit, governor.FpsLimit);
+    }
+
+    [Fact]
     public void Critical_pressure_requires_two_consecutive_samples()
     {
         AdaptiveResourceGovernor governor = new();
