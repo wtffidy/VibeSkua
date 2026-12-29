@@ -12,13 +12,16 @@ public sealed class AdaptiveResourceGovernorTests
         Assert.False(governor.Update(new SystemResourceSample(65, 70)));
         Assert.Equal(ResourcePressureLevel.Normal, governor.Level);
         Assert.Null(governor.FpsLimit);
+        Assert.False(governor.IsHeadless);
     }
 
-    [Fact]
-    public void Elevated_pressure_requires_three_consecutive_samples()
+    [Theory]
+    [InlineData(75, 20)]
+    [InlineData(20, 75)]
+    public void Pressure_at_75_percent_uses_the_30_fps_tier(int cpu, int memory)
     {
         AdaptiveResourceGovernor governor = new();
-        SystemResourceSample sample = new(80, 84);
+        SystemResourceSample sample = new(cpu, memory);
 
         Assert.False(governor.Update(sample));
         Assert.False(governor.Update(sample));
@@ -28,30 +31,46 @@ public sealed class AdaptiveResourceGovernorTests
         Assert.Equal(AdaptiveResourceGovernor.ElevatedFpsLimit, governor.FpsLimit);
     }
 
-    [Fact]
-    public void Memory_pressure_alone_triggers_the_elevated_limit()
+    [Theory]
+    [InlineData(85, 20)]
+    [InlineData(20, 85)]
+    public void Pressure_at_85_percent_uses_the_15_fps_tier(int cpu, int memory)
     {
         AdaptiveResourceGovernor governor = new();
-        SystemResourceSample sample = new(40, 85);
+        SystemResourceSample sample = new(cpu, memory);
 
-        Assert.False(governor.Update(sample));
         Assert.False(governor.Update(sample));
         Assert.True(governor.Update(sample));
 
-        Assert.Equal(ResourcePressureLevel.Elevated, governor.Level);
-        Assert.Equal(AdaptiveResourceGovernor.ElevatedFpsLimit, governor.FpsLimit);
+        Assert.Equal(ResourcePressureLevel.Critical, governor.Level);
+        Assert.Equal(AdaptiveResourceGovernor.CriticalFpsLimit, governor.FpsLimit);
+        Assert.False(governor.IsHeadless);
+    }
+
+    [Fact]
+    public void Pressure_at_90_percent_enters_headless_mode()
+    {
+        AdaptiveResourceGovernor governor = new();
+        SystemResourceSample sample = new(90, 40);
+
+        Assert.False(governor.Update(sample));
+        Assert.True(governor.Update(sample));
+
+        Assert.Equal(ResourcePressureLevel.Headless, governor.Level);
+        Assert.True(governor.IsHeadless);
+        Assert.Null(governor.FpsLimit);
     }
 
     [Fact]
     public void Critical_pressure_escalates_an_elevated_governor_after_two_samples()
     {
         AdaptiveResourceGovernor governor = new();
-        SystemResourceSample elevated = new(80, 84);
+        SystemResourceSample elevated = new(75, 20);
         governor.Update(elevated);
         governor.Update(elevated);
         governor.Update(elevated);
 
-        SystemResourceSample critical = new(93, 90);
+        SystemResourceSample critical = new(85, 20);
         Assert.False(governor.Update(critical));
         Assert.True(governor.Update(critical));
 
@@ -60,15 +79,36 @@ public sealed class AdaptiveResourceGovernorTests
     }
 
     [Fact]
-    public void Critical_pressure_requires_two_consecutive_samples()
+    public void Critical_pressure_escalates_directly_to_headless()
     {
         AdaptiveResourceGovernor governor = new();
-        SystemResourceSample sample = new(94, 90);
+        SystemResourceSample critical = new(85, 20);
+        governor.Update(critical);
+        governor.Update(critical);
 
-        Assert.False(governor.Update(sample));
-        Assert.True(governor.Update(sample));
+        SystemResourceSample headless = new(90, 20);
+        Assert.False(governor.Update(headless));
+        Assert.True(governor.Update(headless));
 
+        Assert.Equal(ResourcePressureLevel.Headless, governor.Level);
+        Assert.True(governor.IsHeadless);
+    }
+
+    [Fact]
+    public void Headless_recovers_to_the_15_fps_tier_after_four_samples_below_88_percent()
+    {
+        AdaptiveResourceGovernor governor = new();
+        SystemResourceSample headless = new(90, 20);
+        governor.Update(headless);
+        governor.Update(headless);
+        SystemResourceSample recovery = new(87, 20);
+
+        for (int i = 0; i < 3; i++)
+            Assert.False(governor.Update(recovery));
+
+        Assert.True(governor.Update(recovery));
         Assert.Equal(ResourcePressureLevel.Critical, governor.Level);
+        Assert.False(governor.IsHeadless);
         Assert.Equal(AdaptiveResourceGovernor.CriticalFpsLimit, governor.FpsLimit);
     }
 
@@ -76,27 +116,28 @@ public sealed class AdaptiveResourceGovernorTests
     public void Critical_pressure_recovers_to_elevated_before_normal()
     {
         AdaptiveResourceGovernor governor = new();
-        governor.Update(new SystemResourceSample(95, 94));
-        governor.Update(new SystemResourceSample(95, 94));
-        SystemResourceSample recovery = new(84, 87);
+        SystemResourceSample critical = new(85, 20);
+        governor.Update(critical);
+        governor.Update(critical);
+        SystemResourceSample recovery = new(82, 20);
 
-        Assert.False(governor.Update(recovery));
-        Assert.False(governor.Update(recovery));
-        Assert.False(governor.Update(recovery));
+        for (int i = 0; i < 3; i++)
+            Assert.False(governor.Update(recovery));
+
         Assert.True(governor.Update(recovery));
         Assert.Equal(ResourcePressureLevel.Elevated, governor.Level);
         Assert.Equal(AdaptiveResourceGovernor.ElevatedFpsLimit, governor.FpsLimit);
     }
 
     [Fact]
-    public void Elevated_pressure_requires_five_low_samples_to_recover()
+    public void Elevated_pressure_recovers_to_normal_after_five_samples_at_or_below_70_percent()
     {
         AdaptiveResourceGovernor governor = new();
-        SystemResourceSample elevated = new(80, 84);
+        SystemResourceSample elevated = new(75, 20);
         governor.Update(elevated);
         governor.Update(elevated);
         governor.Update(elevated);
-        SystemResourceSample recovery = new(70, 78);
+        SystemResourceSample recovery = new(70, 20);
 
         for (int i = 0; i < 4; i++)
             Assert.False(governor.Update(recovery));
@@ -111,26 +152,40 @@ public sealed class AdaptiveResourceGovernorTests
     {
         AdaptiveResourceGovernor governor = new();
 
-        Assert.False(governor.Update(new SystemResourceSample(82, 70)));
-        Assert.False(governor.Update(new SystemResourceSample(65, 70)));
-        Assert.False(governor.Update(new SystemResourceSample(82, 70)));
-        Assert.False(governor.Update(new SystemResourceSample(65, 70)));
+        Assert.False(governor.Update(new SystemResourceSample(76, 40)));
+        Assert.False(governor.Update(new SystemResourceSample(65, 40)));
+        Assert.False(governor.Update(new SystemResourceSample(76, 40)));
+        Assert.False(governor.Update(new SystemResourceSample(65, 40)));
         Assert.Equal(ResourcePressureLevel.Normal, governor.Level);
     }
 
     [Fact]
-    public void Reset_clears_the_pressure_level_and_pending_samples()
+    public void Invalid_samples_do_not_change_the_current_level()
     {
         AdaptiveResourceGovernor governor = new();
-        governor.Update(new SystemResourceSample(80, 84));
-        governor.Update(new SystemResourceSample(80, 84));
-        governor.Update(new SystemResourceSample(80, 84));
+        SystemResourceSample elevated = new(75, 20);
+        governor.Update(elevated);
+        governor.Update(elevated);
+        governor.Update(elevated);
+
+        Assert.False(governor.Update(new SystemResourceSample(101, 20)));
+        Assert.False(governor.Update(new SystemResourceSample(20, -1)));
         Assert.Equal(ResourcePressureLevel.Elevated, governor.Level);
+    }
+
+    [Fact]
+    public void Reset_clears_headless_pressure_and_pending_samples()
+    {
+        AdaptiveResourceGovernor governor = new();
+        SystemResourceSample headless = new(90, 20);
+        governor.Update(headless);
+        governor.Update(headless);
+        Assert.True(governor.IsHeadless);
 
         Assert.True(governor.Reset());
         Assert.False(governor.Reset());
         Assert.Equal(ResourcePressureLevel.Normal, governor.Level);
         Assert.Null(governor.FpsLimit);
-        Assert.False(governor.Update(new SystemResourceSample(65, 70)));
+        Assert.False(governor.IsHeadless);
     }
 }
