@@ -2,8 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
              x:Class="Skua.App.Avalonia.Views.DiagnosticsView">
-    <Grid RowDefinitions="Auto,Auto,*" Margin="12" RowSpacing="12">
-        
+    <Grid RowDefinitions="Auto,Auto,220,*" Margin="12" RowSpacing="12">
         <!-- Header Dashboard Card -->
         <Border Grid.Row="0"
                 Background="{DynamicResource SkuaSurfaceBrush}"
@@ -47,9 +46,8 @@
             </Grid>
         </Border>
 
-        <!-- Metric Stat Cards -->
+        <!-- Process, memory and runtime metrics -->
         <Grid Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="10">
-            <!-- Process Card -->
             <Border Grid.Column="0"
                     Background="{DynamicResource SkuaSurfaceBrush}"
                     BorderBrush="{DynamicResource SkuaBorderBrush}"
@@ -67,7 +65,6 @@
                 </StackPanel>
             </Border>
 
-            <!-- Memory Card -->
             <Border Grid.Column="1"
                     Background="{DynamicResource SkuaSurfaceBrush}"
                     BorderBrush="{DynamicResource SkuaBorderBrush}"
@@ -85,7 +82,6 @@
                 </StackPanel>
             </Border>
 
-            <!-- Runtime Card -->
             <Border Grid.Column="2"
                     Background="{DynamicResource SkuaSurfaceBrush}"
                     BorderBrush="{DynamicResource SkuaBorderBrush}"
@@ -103,8 +99,85 @@
             </Border>
         </Grid>
 
-        <!-- Events List Card -->
+        <!-- Script API profiler -->
         <Border Grid.Row="2"
+                Background="{DynamicResource SkuaSurfaceBrush}"
+                BorderBrush="{DynamicResource SkuaBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="8">
+            <Grid RowDefinitions="Auto,Auto,*" RowSpacing="5">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="0" Spacing="2">
+                        <TextBlock Text="SCRIPT API PROFILER"
+                                   FontSize="10"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                        <TextBlock Text="{Binding ScriptProfilerStatus}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    </StackPanel>
+                    <CheckBox Grid.Column="1"
+                              Content="Enable"
+                              IsChecked="{Binding ScriptProfilerEnabled}"
+                              VerticalAlignment="Center" />
+                    <Button Grid.Column="2"
+                            Classes="skua-button outline"
+                            Height="30"
+                            Command="{Binding ClearScriptProfilerCommand}">
+                        <TextBlock Text="Clear" />
+                    </Button>
+                </Grid>
+
+                <Grid Grid.Row="1"
+                      ColumnDefinitions="1.05*,2.1*,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                      ColumnSpacing="8"
+                      Margin="6,0,6,0">
+                    <TextBlock Text="SCRIPT" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="1" Text="API / PATH" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="2" Text="CALLS/S" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="3" Text="CALLS" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="4" Text="AVG" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="5" Text="MAX" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="6" Text="SLOW" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="7" Text="ERROR" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                    <TextBlock Grid.Column="8" Text="ACTIVITY" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SkuaMutedTextBrush}" />
+                </Grid>
+
+                <ListBox Grid.Row="2"
+                         Classes="card-list"
+                         ItemsSource="{Binding ScriptApiProfiles}"
+                         Background="Transparent"
+                         BorderThickness="0">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Classes="list-card"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Margin="0,0,0,3"
+                                    Padding="8,5">
+                                <Grid ColumnDefinitions="1.05*,2.1*,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                                      ColumnSpacing="8"
+                                      VerticalAlignment="Center">
+                                    <TextBlock Grid.Column="0" Text="{Binding Script}" FontSize="10" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Operation}" FontSize="10" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="{Binding CallsPerSecond}" FontSize="10" FontFamily="JetBrains Mono,Consolas,Courier New,monospace" />
+                                    <TextBlock Grid.Column="3" Text="{Binding Calls}" FontSize="10" FontFamily="JetBrains Mono,Consolas,Courier New,monospace" />
+                                    <TextBlock Grid.Column="4" Text="{Binding Average}" FontSize="10" FontFamily="JetBrains Mono,Consolas,Courier New,monospace" />
+                                    <TextBlock Grid.Column="5" Text="{Binding Maximum}" FontSize="10" FontFamily="JetBrains Mono,Consolas,Courier New,monospace" />
+                                    <TextBlock Grid.Column="6" Text="{Binding SlowCalls}" FontSize="10" FontFamily="JetBrains Mono,Consolas,Courier New,monospace" />
+                                    <TextBlock Grid.Column="7" Text="{Binding Errors}" FontSize="10" FontFamily="JetBrains Mono,Consolas,Courier New,monospace" />
+                                    <TextBlock Grid.Column="8" Text="{Binding Activity}" FontSize="10" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Border>
+
+        <!-- Events List Card -->
+        <Border Grid.Row="3"
                 Background="{DynamicResource SkuaPageBrush}"
                 BorderBrush="{DynamicResource SkuaBorderBrush}"
                 BorderThickness="1"
@@ -117,7 +190,8 @@
                            FontWeight="Bold"
                            Foreground="{DynamicResource SkuaMutedTextBrush}"
                            Margin="6,4,0,8" />
-                <ListBox Classes="card-list" ItemsSource="{Binding Events}"
+                <ListBox Classes="card-list"
+                         ItemsSource="{Binding Events}"
                          Background="Transparent"
                          BorderThickness="0">
                     <ListBox.ItemTemplate>

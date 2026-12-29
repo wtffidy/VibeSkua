@@ -13,6 +13,8 @@ namespace Skua.App.Avalonia.ViewModels.Diagnostics;
 
 public sealed partial class DiagnosticsViewModel : BotControlViewModelBase, IDisposable
 {
+    private const double HighPollingCallsPerSecond = 20d;
+
     private readonly IDiagnosticsService _diagnosticsService;
     private readonly IDispatcherService _dispatcherService;
     private readonly IFileDialogService _fileDialogService;
@@ -31,6 +33,7 @@ public sealed partial class DiagnosticsViewModel : BotControlViewModelBase, IDis
         _dispatcherService = dispatcherService;
         _fileDialogService = fileDialogService;
         _dialogService = dialogService;
+        _scriptProfilerEnabled = _diagnosticsService.ScriptProfilerEnabled;
         Refresh();
     }
 
@@ -63,7 +66,25 @@ public sealed partial class DiagnosticsViewModel : BotControlViewModelBase, IDis
 
     [ObservableProperty]
     private string _threadPool = "-";
+
+    [ObservableProperty]
+    private bool _scriptProfilerEnabled;
+
+    [ObservableProperty]
+    private string _scriptProfilerStatus = "Script profiler disabled.";
+
     public ObservableCollection<DiagnosticEventRow> Events { get; } = new();
+
+    public ObservableCollection<ScriptApiProfileRow> ScriptApiProfiles { get; } = new();
+
+    partial void OnScriptProfilerEnabledChanged(bool value)
+    {
+        _diagnosticsService.SetScriptProfilerEnabled(value);
+        ScriptProfilerStatus = value
+            ? "Recording calls from the running script. 20+ calls/sec is flagged as high polling."
+            : "Script profiler disabled.";
+        Refresh();
+    }
 
     protected override void OnActivated()
     {
@@ -106,8 +127,16 @@ public sealed partial class DiagnosticsViewModel : BotControlViewModelBase, IDis
     {
         DiagnosticSnapshot? snapshot = _diagnosticsService.LatestSnapshot;
         IReadOnlyList<DiagnosticEvent> events = _diagnosticsService.GetRecentEvents();
+        IReadOnlyList<ScriptApiProfileSnapshot> scriptApiProfiles = _diagnosticsService.GetRecentScriptApiProfiles();
 
-        _dispatcherService.Invoke(() => ApplySnapshot(snapshot, events));
+        _dispatcherService.Invoke(() => ApplySnapshot(snapshot, events, scriptApiProfiles));
+    }
+
+    [RelayCommand]
+    private void ClearScriptProfiler()
+    {
+        _diagnosticsService.ClearScriptApiProfiles();
+        Refresh();
     }
 
     private async Task RefreshLoopAsync(CancellationToken cancellationToken)
@@ -124,11 +153,18 @@ public sealed partial class DiagnosticsViewModel : BotControlViewModelBase, IDis
         }
     }
 
-    private void ApplySnapshot(DiagnosticSnapshot? snapshot, IReadOnlyList<DiagnosticEvent> events)
+    private void ApplySnapshot(
+        DiagnosticSnapshot? snapshot,
+        IReadOnlyList<DiagnosticEvent> events,
+        IReadOnlyList<ScriptApiProfileSnapshot> scriptApiProfiles)
     {
         MonitoringStatus = _diagnosticsService.Enabled
             ? "Monitoring enabled"
             : "Monitoring disabled - set SKUA_DEBUG_MONITORING=1 and restart";
+
+        ScriptProfilerStatus = _diagnosticsService.ScriptProfilerEnabled
+            ? "Recording calls from the running script. 20+ calls/sec is flagged as high polling."
+            : "Script profiler disabled.";
 
         if (snapshot is not null)
         {
@@ -146,6 +182,10 @@ public sealed partial class DiagnosticsViewModel : BotControlViewModelBase, IDis
         Events.Clear();
         foreach (DiagnosticEvent diagnosticEvent in events)
             Events.Add(DiagnosticEventRow.From(diagnosticEvent));
+
+        ScriptApiProfiles.Clear();
+        foreach (ScriptApiProfileSnapshot profile in scriptApiProfiles)
+            ScriptApiProfiles.Add(ScriptApiProfileRow.From(profile));
     }
 
     public void Dispose()
@@ -178,5 +218,39 @@ public sealed record DiagnosticEventRow(string Timestamp, string Category, strin
             diagnosticEvent.Category,
             diagnosticEvent.Name,
             value);
+    }
+}
+
+public sealed record ScriptApiProfileRow(
+    string Script,
+    string Operation,
+    string CallsPerSecond,
+    string Calls,
+    string Average,
+    string Maximum,
+    string SlowCalls,
+    string Errors,
+    string Activity)
+{
+    public static ScriptApiProfileRow From(ScriptApiProfileSnapshot profile)
+    {
+        string activity = profile.CallsPerSecond >= DiagnosticsViewModel.HighPollingCallsPerSecond
+            ? "High polling"
+            : profile.SlowCalls > 0
+                ? "Slow"
+                : profile.Errors > 0
+                    ? "Errors"
+                    : "Normal";
+
+        return new(
+            profile.ScriptName,
+            profile.Operation,
+            $"{profile.CallsPerSecond:N1}/s",
+            profile.Calls.ToString("N0"),
+            $"{profile.AverageMilliseconds:N2} ms",
+            $"{profile.MaximumMilliseconds:N2} ms",
+            profile.SlowCalls.ToString("N0"),
+            profile.Errors.ToString("N0"),
+            activity);
     }
 }

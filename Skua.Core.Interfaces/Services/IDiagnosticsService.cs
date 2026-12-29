@@ -10,6 +10,16 @@ public interface IDiagnosticsService : IAsyncDisposable
 
     void SetEnabled(bool enabled);
 
+    bool ScriptProfilerEnabled { get; }
+
+    void SetScriptProfilerEnabled(bool enabled);
+
+    void RecordScriptApiCall(string scriptName, string operation, double elapsedMilliseconds, bool failed);
+
+    IReadOnlyList<ScriptApiProfileSnapshot> GetRecentScriptApiProfiles();
+
+    void ClearScriptApiProfiles();
+
     void RecordEvent(
         string category,
         string name,

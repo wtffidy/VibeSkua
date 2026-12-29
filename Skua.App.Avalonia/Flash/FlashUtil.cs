@@ -26,14 +26,16 @@ using global::Avalonia.Threading;
 
 public class FlashUtil : IFlashUtil
 {
-    public FlashUtil(IMessenger messenger, Lazy<IScriptManager> manager)
+    public FlashUtil(IMessenger messenger, Lazy<IScriptManager> manager, Lazy<IDiagnosticsService> diagnostics)
     {
         _messenger = messenger;
         _lazyManager = manager;
+        _lazyDiagnostics = diagnostics;
     }
 
     private readonly IMessenger _messenger;
     private readonly Lazy<IScriptManager> _lazyManager;
+    private readonly Lazy<IDiagnosticsService> _lazyDiagnostics;
     private AxShockwaveFlash? Flash;
 
     public event FlashCallHandler? FlashCall;
@@ -196,10 +198,29 @@ public class FlashUtil : IFlashUtil
         if (_lazyManager.Value.ShouldExit && Thread.CurrentThread.Name == "Script Thread")
             _lazyManager.Value.ScriptCts?.Token.ThrowIfCancellationRequested();
 
+        bool profileCall = Thread.CurrentThread.Name == "Script Thread" && _lazyDiagnostics.Value.ScriptProfilerEnabled;
+        long profileStart = 0;
+        string scriptName = string.Empty;
+        string operation = string.Empty;
+        if (profileCall)
+        {
+            string loadedScript = _lazyManager.Value.LoadedScript;
+            string scriptFileName = string.IsNullOrWhiteSpace(loadedScript)
+                ? string.Empty
+                : Path.GetFileNameWithoutExtension(loadedScript);
+            scriptName = string.IsNullOrWhiteSpace(scriptFileName) ? "Unknown Script" : scriptFileName;
+            operation = GetScriptApiOperation(function, args);
+            profileStart = Stopwatch.GetTimestamp();
+        }
+
+        bool failed = false;
         try
         {
             if (Flash is null)
+            {
+                failed = true;
                 return DefaultProvider.GetDefault(type)!;
+            }
 
             StringBuilder req = new StringBuilder().Append($"<invoke name=\"{function}\" returntype=\"xml\">");
             if (args.Length > 0)
@@ -251,10 +272,43 @@ public class FlashUtil : IFlashUtil
         }
         catch (Exception e)
         {
+            failed = true;
             if (function != "isKicked")
                 _messenger.Send<FlashErrorMessage>(new(e, function, args));
             return DefaultProvider.GetDefault(type)!;
         }
+        finally
+        {
+            if (profileCall)
+            {
+                try
+                {
+                    _lazyDiagnostics.Value.RecordScriptApiCall(
+                        scriptName,
+                        operation,
+                        Stopwatch.GetElapsedTime(profileStart).TotalMilliseconds,
+                        failed);
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Script API profiling failed: {exception.Message}");
+                }
+            }
+        }
+    }
+
+    private static string GetScriptApiOperation(string function, object[] args)
+    {
+        if (args.Length == 0)
+            return function;
+
+        if (args[0] is string path && !string.IsNullOrWhiteSpace(path))
+        {
+            string operation = $"{function}: {path.Trim()}";
+            return operation.Length <= 160 ? operation : operation[..157] + "...";
+        }
+
+        return args[0] is Array values ? $"{function}: {values.Length} values" : function;
     }
 
     private static object? ConvertParsedValue(object? rawValue, Type type)
