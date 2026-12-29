@@ -7,6 +7,7 @@ on:
       - feature/advanced-stats-metrics
       - feature/client-intelligence-suite
       - feature/avalonia-12-modernization
+      - 'test/**'
   pull_request:
     branches:
       - main
