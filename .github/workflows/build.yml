@@ -53,6 +53,9 @@ jobs:
       - name: Build solution
         run: dotnet build Skua.sln --configuration Release --no-restore --verbosity minimal
 
+      - name: Run unit tests
+        run: dotnet test Skua.Tests/Skua.Tests.csproj --configuration Release --no-build --verbosity minimal
+
       - name: Package client and verify OMNISCOPE and portable Java
         shell: pwsh
         run: |
