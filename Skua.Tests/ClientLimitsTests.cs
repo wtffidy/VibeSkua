@@ -60,6 +60,23 @@ public sealed class ClientLimitsTests
     }
 
     [Fact]
+    public void Automatic_headless_policy_uses_existing_limits_and_restores_account_settings()
+    {
+        FakeFlash flash = new();
+        ClientLimits limits = new(flash);
+
+        limits.Update(true, true, null);
+        Assert.Equal(ClientLimits.LimitedFps, flash.Read("stage.frameRate"));
+        Assert.Equal("LOW", flash.Read("stage.quality"));
+        Assert.Equal(0d, flash.Read("mixer.stf.volume"));
+
+        limits.Update(false, false, null);
+        Assert.Equal(60, flash.Read("stage.frameRate"));
+        Assert.Equal("HIGH", flash.Read("stage.quality"));
+        Assert.Equal(1d, flash.Read("mixer.stf.volume"));
+    }
+
+    [Fact]
     public void Adaptive_caps_change_without_losing_the_original_fps()
     {
         FakeFlash flash = new();
