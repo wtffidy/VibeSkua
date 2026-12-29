@@ -198,19 +198,27 @@ public class FlashUtil : IFlashUtil
         if (_lazyManager.Value.ShouldExit && Thread.CurrentThread.Name == "Script Thread")
             _lazyManager.Value.ScriptCts?.Token.ThrowIfCancellationRequested();
 
-        bool profileCall = Thread.CurrentThread.Name == "Script Thread" && _lazyDiagnostics.Value.ScriptProfilerEnabled;
+        bool profileCall = false;
         long profileStart = 0;
         string scriptName = string.Empty;
         string operation = string.Empty;
-        if (profileCall)
+        try
         {
-            string loadedScript = _lazyManager.Value.LoadedScript;
-            string scriptFileName = string.IsNullOrWhiteSpace(loadedScript)
-                ? string.Empty
-                : Path.GetFileNameWithoutExtension(loadedScript);
-            scriptName = string.IsNullOrWhiteSpace(scriptFileName) ? "Unknown Script" : scriptFileName;
-            operation = GetScriptApiOperation(function, args);
-            profileStart = Stopwatch.GetTimestamp();
+            if (Thread.CurrentThread.Name == "Script Thread" && _lazyDiagnostics.Value.ScriptProfilerEnabled)
+            {
+                string loadedScript = _lazyManager.Value.LoadedScript;
+                string scriptFileName = string.IsNullOrWhiteSpace(loadedScript)
+                    ? string.Empty
+                    : Path.GetFileNameWithoutExtension(loadedScript);
+                scriptName = string.IsNullOrWhiteSpace(scriptFileName) ? "Unknown Script" : scriptFileName;
+                operation = GetScriptApiOperation(function, args);
+                profileStart = Stopwatch.GetTimestamp();
+                profileCall = true;
+            }
+        }
+        catch (Exception exception)
+        {
+            Trace.WriteLine($"Script API profiling setup failed: {exception.Message}");
         }
 
         bool failed = false;
