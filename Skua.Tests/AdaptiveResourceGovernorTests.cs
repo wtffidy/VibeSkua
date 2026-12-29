@@ -47,11 +47,13 @@ public sealed class AdaptiveResourceGovernorTests
         Assert.False(governor.IsHeadless);
     }
 
-    [Fact]
-    public void Pressure_at_90_percent_enters_headless_mode()
+    [Theory]
+    [InlineData(90, 40)]
+    [InlineData(40, 90)]
+    public void Pressure_at_90_percent_enters_headless_mode(int cpu, int memory)
     {
         AdaptiveResourceGovernor governor = new();
-        SystemResourceSample sample = new(90, 40);
+        SystemResourceSample sample = new(cpu, memory);
 
         Assert.False(governor.Update(sample));
         Assert.True(governor.Update(sample));
