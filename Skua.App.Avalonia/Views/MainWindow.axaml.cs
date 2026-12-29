@@ -146,15 +146,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void UpdateGraphicsLimit()
     {
-        bool governorEnabled = false;
-        try
-        {
-            governorEnabled = Ioc.Default.GetRequiredService<ISettingsService>().Get("AdaptiveResourceGovernorEnabled", false);
-        }
-        catch (Exception ex)
-        {
-            Trace.WriteLine($"Adaptive resource governor settings could not be read: {ex.Message}");
-        }
+        // Read shared settings from disk so already-running client processes notice changes made by another VibeSkua window.
+        bool governorEnabled = Skua.Core.Models.SettingsFileReader.ReadBool("shared", "AdaptiveResourceGovernorEnabled");
 
         int? adaptiveFpsLimit = null;
         if (governorEnabled)
