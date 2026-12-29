@@ -121,13 +121,25 @@ public partial class MainWindow : Window
     private bool _isFlashLoaded;
     private bool _isTitleBarPermanentlyHidden = false;
     private bool _isHiddenTab;
+    private bool _isAutoHeadless;
     // Per-client rendering limits and machine-wide resource monitoring. Hidden/headless limits always take priority.
     private readonly Skua.Core.Utils.ClientLimits _limits;
     private readonly Skua.Core.Utils.SystemResourceMonitor _resourceMonitor = new();
     private readonly Skua.Core.Utils.AdaptiveResourceGovernor _resourceGovernor = new();
     private Skua.Core.Utils.StatusFileWriter? _locationWriter;
 
-    private bool IsGraphicsLimited => _isHiddenTab || _options.HeadlessMode;
+    private bool IsHeadless => _options.HeadlessMode || _isAutoHeadless;
+
+    private bool IsGraphicsLimited => _isHiddenTab || IsHeadless;
+
+    private void UpdateHeadlessVisuals()
+    {
+        bool isHeadless = IsHeadless;
+        if (HeadlessOverlay != null)
+            HeadlessOverlay.IsVisible = isHeadless;
+        if (FlashHost != null)
+            FlashHost.IsVisible = !isHeadless && _isFlashLoaded;
+    }
 
     private void SetHiddenTab(bool hidden)
     {
@@ -154,7 +166,10 @@ public partial class MainWindow : Window
         {
             if (_resourceMonitor.TrySample(out Skua.Core.Utils.SystemResourceSample sample) && _resourceGovernor.Update(sample))
             {
-                Trace.WriteLine($"Adaptive resource governor: {_resourceGovernor.Level} (CPU {sample.CpuPercent}%, memory {sample.MemoryPercent}%). FPS cap: {_resourceGovernor.FpsLimit ?? 0}.");
+                string response = _resourceGovernor.IsHeadless
+                    ? "automatic headless"
+                    : _resourceGovernor.FpsLimit is int fpsLimit ? $"{fpsLimit} FPS" : "normal FPS";
+                Trace.WriteLine($"Adaptive resource governor: {_resourceGovernor.Level} (CPU {sample.CpuPercent}%, memory {sample.MemoryPercent}%). Response: {response}.");
             }
             adaptiveFpsLimit = _resourceGovernor.FpsLimit;
         }
@@ -163,7 +178,16 @@ public partial class MainWindow : Window
             Trace.WriteLine("Adaptive resource governor disabled; restoring normal rendering limits.");
         }
 
-        _limits.Update(IsGraphicsLimited, _options.HeadlessMode, adaptiveFpsLimit);
+        bool autoHeadless = governorEnabled && _resourceGovernor.IsHeadless;
+        if (autoHeadless != _isAutoHeadless)
+        {
+            _isAutoHeadless = autoHeadless;
+            if (autoHeadless)
+                Skua.Core.Utils.MemoryUtils.TrimWorkingSet();
+            UpdateHeadlessVisuals();
+        }
+
+        _limits.Update(IsGraphicsLimited, IsHeadless, adaptiveFpsLimit);
     }
 
     public void HideTitleBar()
@@ -364,9 +388,7 @@ public partial class MainWindow : Window
                 {
                     Dispatcher.UIThread.Post(() =>
                     {
-                        bool isHeadless = _options.HeadlessMode;
-                        if (HeadlessOverlay != null) HeadlessOverlay.IsVisible = isHeadless;
-                        if (FlashHost != null) FlashHost.IsVisible = !isHeadless && _isFlashLoaded;
+                        UpdateHeadlessVisuals();
                         UpdateGraphicsLimit();
                     });
                 }
@@ -583,8 +605,7 @@ public partial class MainWindow : Window
                 // Hiding alone leaves the indeterminate animation running at the monitor's refresh rate.
                 LoadingBar.IsIndeterminate = false;
                 LoadingBar.IsVisible = false;
-                FlashHost.IsVisible = !_options.HeadlessMode;
-                HeadlessOverlay.IsVisible = _options.HeadlessMode;
+                UpdateHeadlessVisuals();
                 try
                 {
                     FlashHost?.SetScaleMode(false);
