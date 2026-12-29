@@ -309,7 +309,7 @@ public class FlashUtil : IFlashUtil
     {
         if (function == "getGameObjects")
         {
-            string firstPath = args.Length > 0 && args[0] is string path ? path.Trim() : string.Empty;
+            string firstPath = args.Length > 0 && args[0] is string firstPathValue ? firstPathValue.Trim() : string.Empty;
             string operation = string.IsNullOrWhiteSpace(firstPath)
                 ? $"{function}: {args.Length} paths"
                 : $"{function}: {firstPath} (+{Math.Max(0, args.Length - 1)} paths)";
