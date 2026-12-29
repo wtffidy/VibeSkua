@@ -92,6 +92,18 @@ public sealed class ClientLimits(IFlashUtil flash)
         if (_ownFps is not { } fps)
             return;
 
+        int currentFps = flash.GetGameObject<int>("stage.frameRate");
+        if (currentFps <= 0)
+            return;
+
+        // Do not overwrite an FPS change made after the last adaptive update.
+        if (_lastAppliedFpsLimit is { } lastApplied && currentFps != lastApplied)
+        {
+            _ownFps = null;
+            _lastAppliedFpsLimit = null;
+            return;
+        }
+
         flash.SetGameObject("stage.frameRate", fps);
         if (flash.GetGameObject<int>("stage.frameRate") == fps)
         {
