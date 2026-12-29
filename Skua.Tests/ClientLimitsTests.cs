@@ -94,6 +94,20 @@ public sealed class ClientLimitsTests
     }
 
     [Fact]
+    public void Adaptive_cap_does_not_raise_a_lower_user_fps_setting()
+    {
+        FakeFlash flash = new();
+        flash.Write("stage.frameRate", 20);
+        ClientLimits limits = new(flash);
+
+        limits.Update(false, false, 30);
+        Assert.Equal(20, flash.Read("stage.frameRate"));
+
+        limits.Update(false, false, null);
+        Assert.Equal(20, flash.Read("stage.frameRate"));
+    }
+
+    [Fact]
     public void A_new_user_fps_value_is_restored_after_the_adaptive_cap_ends()
     {
         FakeFlash flash = new();
