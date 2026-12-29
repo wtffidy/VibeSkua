@@ -68,7 +68,7 @@ public sealed class ClientLimitsTests
         limits.Update(true, true, null);
         Assert.Equal(ClientLimits.LimitedFps, flash.Read("stage.frameRate"));
         Assert.Equal("LOW", flash.Read("stage.quality"));
-        Assert.Equal(0d, flash.Read("mixer.stf.volume"));
+        Assert.Equal(0d, Convert.ToDouble(flash.Read("mixer.stf.volume")));
 
         limits.Update(false, false, null);
         Assert.Equal(60, flash.Read("stage.frameRate"));
