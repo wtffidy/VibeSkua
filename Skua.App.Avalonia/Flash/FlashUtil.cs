@@ -299,17 +299,36 @@ public class FlashUtil : IFlashUtil
 
     private static string GetScriptApiOperation(string function, object[] args)
     {
-        if (args.Length == 0)
-            return function;
-
-        if (args[0] is string path && !string.IsNullOrWhiteSpace(path))
+        if (function == "getGameObjects")
         {
-            string operation = $"{function}: {path.Trim()}";
-            return operation.Length <= 160 ? operation : operation[..157] + "...";
+            string firstPath = args.Length > 0 && args[0] is string path ? path.Trim() : string.Empty;
+            string operation = string.IsNullOrWhiteSpace(firstPath)
+                ? $"{function}: {args.Length} paths"
+                : $"{function}: {firstPath} (+{Math.Max(0, args.Length - 1)} paths)";
+            return TruncateOperation(operation);
         }
 
-        return args[0] is Array values ? $"{function}: {values.Length} values" : function;
+        bool pathBasedFunction = function is
+            "isNull" or
+            "getGameObject" or
+            "getGameObjectKey" or
+            "getGameObjectS" or
+            "setGameObject" or
+            "setGameObjectKey" or
+            "callGameFunction" or
+            "callGameFunction0" or
+            "getArrayObject" or
+            "selectArrayObjects";
+
+        if (pathBasedFunction && args.Length > 0 && args[0] is string path && !string.IsNullOrWhiteSpace(path))
+            return TruncateOperation($"{function}: {path.Trim()}");
+
+        // Other Flash APIs can carry packets, usernames, or user-provided text. Keep their function name only.
+        return function;
     }
+
+    private static string TruncateOperation(string operation) =>
+        operation.Length <= 160 ? operation : operation[..157] + "...";
 
     private static object? ConvertParsedValue(object? rawValue, Type type)
     {
