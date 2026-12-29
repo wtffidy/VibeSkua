@@ -1,3 +1,4 @@
+using Skua.Core.Models.Diagnostics;
 using Skua.Core.Services;
 
 namespace Skua.Tests;
